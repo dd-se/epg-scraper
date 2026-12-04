@@ -1267,13 +1267,12 @@ silently dead notification path is worse than one extra red job on a run that
 is already red.
 
 `.github/workflows/m3u-scraper.yml` is the playlist counterpart: it builds the
-merged IPTV playlist from the committed `m3u.config.json` every third-ish day
-(06:20 UTC, a deliberately different clock from the guide scrape's 00:30 UTC),
+merged IPTV playlist from the committed `m3u.config.json` daily at 06:20 UTC
+(5 hours 50 minutes after the guide scrape's 00:30 UTC schedule),
 drops streams that fail the config's liveness probe, and publishes the result to
 the **same** rolling `latest` release, so
 `releases/latest/download/playlist.m3u` is a stable URL beside the guides. It
-runs on its own schedule and concurrency group, ~6 h clear of the guide scrape,
-so the two never write the release at once — and it only (re)places the
+runs on its own schedule and concurrency group, and only (re)places the
 `playlist.m3u` asset (`omitNameDuringUpdate`/`omitBodyDuringUpdate`), leaving the
 guide workflow's release name, notes and `epg_*.xml.gz` assets untouched. The
 playlist is validated (`#EXTM3U` header plus at least one `#EXTINF`) before it

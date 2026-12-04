@@ -13,8 +13,8 @@
 # to the same release so one base URL serves both products. This workflow never
 # touches the release metadata (omitNameDuringUpdate / omitBodyDuringUpdate):
 # epg-scraper owns the release name and body; this job only (re)places the
-# playlist asset. The two never overlap — the guide scrape runs at 00:30 UTC,
-# this one at 06:20 UTC — so the release is never written by both at once.
+# playlist asset. Their scheduled starts are 5 hours 50 minutes apart: the
+# guide scrape runs at 00:30 UTC and this one at 06:20 UTC.
 #
 # Resilience model (a source flaps, a CDN throttles a datacenter IP):
 # - The build is retried (3 attempts with backoff) and runs with hardened
@@ -33,13 +33,9 @@ name: m3u-scraper
 
 on:
   schedule:
-    # Every third-ish day (06:20 UTC) — `*/3` fires on the 1st, 4th, 7th, … of
-    # each month. The exact cadence doesn't matter; the clock does: the guide
-    # scrape runs daily at 00:30 UTC, this one at 06:20 UTC, so the two never
-    # touch the shared "latest" release at the same time. (A run on the 31st is
-    # followed by the 1st, briefly shortening the gap — it only re-publishes a
-    # fresh playlist.)
-    - cron: '20 6 */3 * *'
+    # Daily at 06:20 UTC, 5 hours 50 minutes after the guide workflow's 00:30
+    # UTC schedule.
+    - cron: '20 6 * * *'
   workflow_dispatch:
 
 permissions:
