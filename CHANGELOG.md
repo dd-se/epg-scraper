@@ -80,6 +80,13 @@ id needs updating. Swedish (`tvnu`) ids are unchanged.
   dotted capital.
 - Playlist (`--m3u`) `tvg-id`s are unchanged (`trt1.tr`, `cnnturk.tr`, …); the
   playlist namespace stays separate from the guide ids.
+- **beinsports** channel icons prefer the larger 275×197 transparent
+  DigiturkBurada badges for beIN Sports 1-4 over the 83×64 same-site logos.
+  The URLs are hardcoded in `CHANNEL_ICON_OVERRIDES` but probed once per
+  scrape on the polite transport: a dead asset, a non-image answer, or the
+  site's 70-byte 1×1 placeholder keeps the icon parsed from
+  `activeLeagues[].image`, so a third-party asset can never break a guide.
+  Browser mode exposes no response headers, so it keeps the same-site icon.
 - tvplus's default politeness delay is 500 ms (was 400): it is one
   `PlayBillList` request per curated channel per day.
 

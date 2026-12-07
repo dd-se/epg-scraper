@@ -22,6 +22,14 @@ const day1Html = fixture('day-beinsports-sali.html'); // beIN Sports 1 (channelI
 const day2Html = fixture('day-beinsports-2-sali.html'); // beIN Sports 2 (channelId 2)
 
 const response = (html) => ({ ok: true, status: 200, text: async () => html });
+// The override probe requires an image content type and a real (non-1x1)
+// body; mirror both so the stub behaves like the live DigiturkBurada host.
+const pngResponse = (bytes = 4429) => ({
+  ok: true,
+  status: 200,
+  headers: new Headers({ 'content-type': 'image/png', 'content-length': String(bytes) }),
+  text: async () => '\uFFFDPNG' + 'x'.repeat(Math.max(0, bytes - 4)),
+});
 // The fixtures are one Tuesday page. Re-stamp the served date to the weekday in
 // the requested URL so the stub behaves like the real site (which serves the
 // date it was asked for) instead of tripping the wrong-day guard on 6 of 7
@@ -129,6 +137,7 @@ describe('beinsports scrape (stubbed week)', () => {
       dates: week,
       fetchImpl: async (url) => {
         urls.push(url);
+        if (String(url).includes('digiturkburada.com.tr')) return pngResponse();
         return responseForUrl(url, url.includes('beinsports-2') ? day2Html : day1Html);
       },
       log: () => {},
@@ -143,16 +152,21 @@ describe('beinsports scrape (stubbed week)', () => {
       'BEINSPORTS3.tr',
       'BEINSPORTS4.tr',
     ]);
-    // Channel logos come from activeLeagues[].image on the already-fetched
-    // day pages — single clean URLs, never pipe-joined.  (The stub serves
-    // the ch1/ch2 fixtures for every channel, so only 1 & 2 find their own
-    // rewriteId advertised; live pages advertise all four.)
+    // Logos: the 275x197 DigiturkBurada overrides win when the probe gets a
+    // real image, so all four are set even though the stub day pages advertise
+    // only channels 1 and 2.  Channel 3's asset is the `-1`-suffixed file.
     const icons = Object.fromEntries(result.channels.map((c) => [c.id, c.icon]));
     expect(icons['BEINSPORTS1.tr']).toBe(
-      'https://media-cf.tr.beinsports.com/App_Themes/2011/gfx/beinlogo/bein_sports1.png'
+      'https://www.digiturkburada.com.tr/kanal3/kanal-buyuk/bein-sports-hd-1-buyuk.png'
     );
     expect(icons['BEINSPORTS2.tr']).toBe(
-      'https://media-cf.tr.beinsports.com/App_Themes/2011/gfx/beinlogo/bein_sports2.png'
+      'https://www.digiturkburada.com.tr/kanal3/kanal-buyuk/bein-sports-hd-2-buyuk.png'
+    );
+    expect(icons['BEINSPORTS3.tr']).toBe(
+      'https://www.digiturkburada.com.tr/kanal3/kanal-buyuk/bein-sports-hd-3-buyuk-1.png'
+    );
+    expect(icons['BEINSPORTS4.tr']).toBe(
+      'https://www.digiturkburada.com.tr/kanal3/kanal-buyuk/bein-sports-hd-4-buyuk.png'
     );
     for (const icon of Object.values(icons)) {
       if (icon == null) continue;
@@ -165,7 +179,104 @@ describe('beinsports scrape (stubbed week)', () => {
     const ids = new Set(result.channels.map((c) => c.id));
     expect(result.programmes.every((p) => ids.has(p.channel))).toBe(true);
     expect(result.programmes.every((p) => p.start.endsWith('+03:00'))).toBe(true);
-    expect(urls).toHaveLength(4 * 7);
+    expect(urls).toHaveLength(4 * 7 + 4); // 28 day pages + one probe per icon
+  });
+
+  it('falls back to the same-site icon when an override is dead or a 1x1 placeholder', async () => {
+    const logs = [];
+    const result = await scrape({
+      dates: week,
+      fetchImpl: async (url) => {
+        const target = String(url);
+        if (target.includes('digiturkburada.com.tr')) {
+          if (target.endsWith('bein-sports-hd-2-buyuk.png')) {
+            return { ok: false, status: 404, body: { cancel: async () => {} }, text: async () => '' };
+          }
+          return pngResponse(70); // 1x1 placeholder served for retired paths
+        }
+        return responseForUrl(target, target.includes('beinsports-2') ? day2Html : day1Html);
+      },
+      log: (line) => logs.push(line),
+      politenessDelayMs: 0,
+    });
+
+    const icons = Object.fromEntries(result.channels.map((c) => [c.id, c.icon]));
+    // Channel 2's override 404s; the others answer with the 70-byte
+    // placeholder.  The icons parsed from activeLeagues[] therefore stay: the
+    // stub only advertises channels 1 and 2, so 3 and 4 have none.
+    expect(icons['BEINSPORTS1.tr']).toBe(
+      'https://media-cf.tr.beinsports.com/App_Themes/2011/gfx/beinlogo/bein_sports1.png'
+    );
+    expect(icons['BEINSPORTS2.tr']).toBe(
+      'https://media-cf.tr.beinsports.com/App_Themes/2011/gfx/beinlogo/bein_sports2.png'
+    );
+    expect(icons['BEINSPORTS3.tr']).toBeUndefined();
+    expect(icons['BEINSPORTS4.tr']).toBeUndefined();
+    expect(logs.filter((line) => line.includes('icon override unavailable'))).toHaveLength(4);
+  });
+
+  it('rejects a 200 HTML answer and keeps the same-site icon', async () => {
+    const logs = [];
+    const result = await scrape({
+      dates: week,
+      fetchImpl: async (url) => {
+        const target = String(url);
+        if (target.includes('digiturkburada.com.tr')) {
+          // A WAF/error page served with 200 and a large body: only the
+          // content type distinguishes it from a real badge.
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+            text: async () => '<!doctype html><title>blocked</title>' + 'x'.repeat(5000),
+          };
+        }
+        return responseForUrl(target, target.includes('beinsports-2') ? day2Html : day1Html);
+      },
+      log: (line) => logs.push(line),
+      politenessDelayMs: 0,
+    });
+
+    const icons = Object.fromEntries(result.channels.map((c) => [c.id, c.icon]));
+    expect(icons['BEINSPORTS1.tr']).toBe(
+      'https://media-cf.tr.beinsports.com/App_Themes/2011/gfx/beinlogo/bein_sports1.png'
+    );
+    expect(icons['BEINSPORTS2.tr']).toBe(
+      'https://media-cf.tr.beinsports.com/App_Themes/2011/gfx/beinlogo/bein_sports2.png'
+    );
+    expect(icons['BEINSPORTS3.tr']).toBeUndefined();
+    expect(icons['BEINSPORTS4.tr']).toBeUndefined();
+    expect(logs.filter((line) => line.includes('icon override unavailable'))).toHaveLength(4);
+  });
+
+  it('keeps the same-site icon without a warning when the transport has no headers', async () => {
+    // Browser mode renders the image request into HTML and exposes no response
+    // headers, so the override cannot be verified — that is not a dead asset
+    // and must not produce a failure warning.
+    const logs = [];
+    const result = await scrape({
+      dates: week,
+      fetchImpl: async (url) => {
+        const target = String(url);
+        if (target.includes('digiturkburada.com.tr')) {
+          return { ok: true, status: 200, text: async () => 'x'.repeat(5000) };
+        }
+        return responseForUrl(target, target.includes('beinsports-2') ? day2Html : day1Html);
+      },
+      log: (line) => logs.push(line),
+      politenessDelayMs: 0,
+    });
+
+    const icons = Object.fromEntries(result.channels.map((c) => [c.id, c.icon]));
+    expect(icons['BEINSPORTS1.tr']).toBe(
+      'https://media-cf.tr.beinsports.com/App_Themes/2011/gfx/beinlogo/bein_sports1.png'
+    );
+    expect(icons['BEINSPORTS2.tr']).toBe(
+      'https://media-cf.tr.beinsports.com/App_Themes/2011/gfx/beinlogo/bein_sports2.png'
+    );
+    expect(icons['BEINSPORTS3.tr']).toBeUndefined();
+    expect(icons['BEINSPORTS4.tr']).toBeUndefined();
+    expect(logs.filter((line) => line.includes('icon override unavailable'))).toHaveLength(0);
   });
 
   it('clamps any requested window to the current Mon-Sun week', async () => {
@@ -179,7 +290,7 @@ describe('beinsports scrape (stubbed week)', () => {
       log: () => {},
       politenessDelayMs: 0,
     });
-    expect(urls).toHaveLength(4 * 7); // full week, not 2 days
+    expect(urls).toHaveLength(4 * 7 + 4); // full week, not 2 days (+ icon probes)
   });
 
   it('computes stop from the next slot and ends the day at 24:00', async () => {
@@ -231,7 +342,10 @@ describe('beinsports scrape (stubbed week)', () => {
     expect(result.channels).toHaveLength(4);
     expect(result.programmes).toEqual([]);
     expect(result.failures).toBe(4 * 7);
-    expect(logs.filter((l) => l.startsWith('warn:'))).toHaveLength(28);
+    expect(logs.filter((l) => l.includes('fetch failed'))).toHaveLength(28);
+    // The icon overrides are unreachable too; each falls back to no icon
+    // (the pages that would have advertised one all failed).
+    expect(logs.filter((l) => l.includes('icon override unavailable'))).toHaveLength(4);
   });
 });
 

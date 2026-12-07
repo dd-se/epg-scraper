@@ -76,7 +76,15 @@ a channel display name at `finishResult()`) — lives in
   are the pure parsers.  Like hurriyet, the site publishes one Mon–Sun
   week; programme stops derive from the next slot (24:00 for the last).
   Channel logos come from `activeLeagues[].image` (single clean URLs
-  only — pipe-joined garbage some guides carry is rejected).
+  only — pipe-joined garbage some guides carry is rejected).  For beIN
+  Sports 1-4 the adapter prefers the larger 275x197 transparent
+  DigiturkBurada badges in `CHANNEL_ICON_OVERRIDES` (channel 3's real asset
+  is the `-1`-suffixed file; the plain name is a 1x1 placeholder).  Each
+  override is probed once per run through the same polite, retrying
+  transport: a dead URL, a non-image response, or a body under 200 bytes
+  keeps the same-site icon.  Browser mode has no response headers, so the
+  override cannot be verified there; it keeps the same-site icon without
+  logging a failure.
 - `digiturkburada.js` — DigiturkBurada Yayın Akışı: beIN Sports 5,
   beIN Sports Max 1-2 and GS TV.  beIN Sports 1-4 are intentionally
   omitted at scrape time and are served by the `beinsports` provider

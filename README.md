@@ -1051,6 +1051,10 @@ node bin/epg-scraper.js --provider idmantv --date 2026-09-12
   requested window is clamped to the week containing its first date.
   Programme stop times are derived from the next programme's start
   (24:00 for the last slot).
+- Icons: beIN Sports 1-4 use the larger 275×197 transparent DigiturkBurada
+  badges (`CHANNEL_ICON_OVERRIDES`) over the source's 83×64 logos. Each
+  override is probed once per scrape; a dead URL or the site's 1×1
+  placeholder falls back to the same-site `activeLeagues[].image` icon.
 
 ```bash
 # All four beIN Sports feeds, current week
