@@ -100,9 +100,9 @@ a channel display name at `finishResult()`) — lives in
   `parseChannelLogo()` are the pure parsers (logos come from the
   `border="0"` header `<img>`, `?rkt=` query stripped).  **Not browser-
   compatible** (POSTs form data).
-- `sporekraniapi.js` — Spor Ekranı API: tabii spor 1-8 and S Sport Plus via
-  one authenticated `GET https://api.sporekrani.com/v3/events?day=...` per
-  requested date. Credentials come only from `SPOREKRANI_API_APP_ID` and
+- `sporekraniapi.js` — Spor Ekranı API: tabii spor 1-8, S Sport Plus and
+  İdman TV via one authenticated `GET https://api.sporekrani.com/v3/events?day=...`
+  per requested date. Credentials come only from `SPOREKRANI_API_APP_ID` and
   `SPOREKRANI_API_KEY`; never commit them. `parseApiEnvelope()` /
   `parseDayEvents()` are pure parsers. Every exact curated owner in an
   event's `channels[]` receives the slot. D-Smart's Spor Smart feeds are not
@@ -128,7 +128,11 @@ a channel display name at `finishResult()`) — lives in
   still writes the curated channel list (with logos) for the published sports
   merge instead of being refused as an empty guide.
 - `sporekrani.js` — retained Spor Ekranı SSR benchmark baseline: tabii spor
-  1-8 and S Sport Plus via `sporekrani.com/home/channel/{slug}`.
+  1-8, S Sport Plus and İdman TV via `sporekrani.com/home/channel/{slug}`.
+  Its curated lineup is shared verbatim with `sporekraniapi`, so the two
+  adapters always carry the same channels.  İdman TV is curated as
+  `İdman TV` but the site spells it `Idman TV` (ASCII I), so the entry carries
+  that spelling as an alias for event matching, id lookup and logo backfill.
   Quasar SSR embeds the schedule in `window.__INITIAL_STATE__`, in one of two
   shapes: the older `common.events[]` with inline `{name, icon}` channel
   objects, or the current `common.eventRows[]` whose `channels` are numeric
@@ -198,7 +202,9 @@ a channel display name at `finishResult()`) — lives in
   OFFSET`), and its catalog time zone is `Asia/Baku` for the default
   date window. This keeps emitted instants equal to the source's. The XMLTV
   writer/reader compare start/stop as instants, so a merged guide carrying
-  both `+03:00` and `+04:00` timestamps stays correct.
+  both `+03:00` and `+04:00` timestamps stays correct.  This provider is
+  **excluded from the daily CI matrix**: `sporekraniapi` now carries İdman TV,
+  so `idmantv` remains available for manual runs only.
 - `tvnu.js` — TV.nu Yayın Akışı (Sweden): 69 Swedish national + Nordic
   pay-TV channels, including TV4 Fotboll/Hockey/Motor/Sportkanalen/Tennis
   and Sport Live 1–4, the Viaplay/V Sport block (V Sport

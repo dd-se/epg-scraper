@@ -1,4 +1,4 @@
-// Sporekrani provider — tabii spor 1-8 and S Sport Plus.
+// Sporekrani provider — tabii spor 1-8, S Sport Plus and İdman TV.
 //
 // Source: https://www.sporekrani.com/home/channel/{slug}  (Spor Ekranı, the
 // "hangi maç hangi kanalda" aggregator — yayinekrani.com serves the same data)
@@ -46,7 +46,8 @@ export const BASE_URL = 'https://www.sporekrani.com';
 // Curated channel table: display name -> page slug + XMLTV id.  Ids are the
 // generic slug of the site's own display name (ASCII, no separators, `.tr`).
 // `name` is the exact spelling the site uses in event.channels[].name so the
-// parser can match events to the page's channel.
+// parser can match events to the page's channel; `aliases` carries any other
+// spelling the source uses for the same channel.
 export const CHANNELS = [
   { name: 'tabii Spor 1', slug: 'tabii-spor-1', id: 'TABIISPOR1.tr' },
   { name: 'tabii Spor 2', slug: 'tabii-spor-2', id: 'TABIISPOR2.tr' },
@@ -57,12 +58,24 @@ export const CHANNELS = [
   { name: 'tabii Spor 7', slug: 'tabii-spor-7', id: 'TABIISPOR7.tr' },
   { name: 'tabii Spor 8', slug: 'tabii-spor-8', id: 'TABIISPOR8.tr' },
   { name: 'S Sport Plus', slug: 's-sport-plus', id: 'SSPORTPLUS.tr' },
+  // The site spells the brand "Idman TV" (ASCII I); keep the official dotted
+  // spelling for the guide and match the source's via an alias.
+  { name: 'İdman TV', aliases: ['Idman TV'], slug: 'idman-tv', id: 'IDMANTV.tr' },
 ];
 
-// name -> XMLTV id.  Keys are normalized (uppercased) like the other
-// providers' maps; the site's exact spelling lives in CHANNELS[].name.
+// Every source spelling of a channel's name, normalized for matching.
+export function channelNameKeys(channel) {
+  const names = [channel?.name, ...(Array.isArray(channel?.aliases) ? channel.aliases : [])];
+  return names
+    .filter((name) => typeof name === 'string' && name.trim())
+    .map((name) => normalizeChannelKey(name));
+}
+
+// name (and alias) -> XMLTV id.  Keys are normalized (uppercased) like the
+// other providers' maps; the site's exact spelling lives in
+// CHANNELS[].name/aliases.
 export const CHANNEL_ID_MAP = Object.fromEntries(
-  CHANNELS.map((c) => [normalizeChannelKey(c.name), c.id])
+  CHANNELS.flatMap((c) => channelNameKeys(c).map((key) => [key, c.id]))
 );
 
 // Last-resort channel logos, keyed by XMLTV id, for a curated channel the
@@ -152,20 +165,20 @@ function eventChannelViews(event, eventChannels) {
 // too.  The first matching channel logo (`img.sporekrani.com/channels/…`)
 // found is returned as `channelIcon`.  A missing or malformed page degrades
 // to an empty result, never a crash.
-export function parseChannelPage(html, channelName) {
+export function parseChannelPage(html, channelName, aliases = []) {
   const state = extractInitialState(html);
   const common = state?.common;
   const legacyEvents = Array.isArray(common?.events) ? common.events : [];
   const rows = Array.isArray(common?.eventRows) ? common.eventRows : [];
   const eventChannels =
     common?.eventChannels && typeof common.eventChannels === 'object' ? common.eventChannels : undefined;
-  const key = normalizeChannelKey(channelName);
-  if (!key) return { events: [] };
+  const keys = new Set(channelNameKeys({ name: channelName, aliases }));
+  if (keys.size === 0) return { events: [] };
   const out = [];
   let channelIcon;
   for (const event of [...legacyEvents, ...rows]) {
     const own = eventChannelViews(event, eventChannels).find(
-      (c) => normalizeChannelKey(c.name) === key
+      (c) => keys.has(normalizeChannelKey(c.name))
     );
     if (!own) continue;
     if (
@@ -206,8 +219,8 @@ export function parseChannelPage(html, channelName) {
 // The page's own channel logo — the first channels[].icon matching the
 // page channel (see parseChannelPage).  Pure convenience wrapper so the
 // scrape does not have to reach into the parse result's shape.
-export function parseChannelIcon(html, channelName) {
-  return parseChannelPage(html, channelName).channelIcon;
+export function parseChannelIcon(html, channelName, aliases = []) {
+  return parseChannelPage(html, channelName, aliases).channelIcon;
 }
 
 // ---- scrape ----
@@ -248,7 +261,7 @@ export async function scrape({
       continue;
     }
 
-    const { events, channelIcon } = parseChannelPage(html, channel.name);
+    const { events, channelIcon } = parseChannelPage(html, channel.name, channel.aliases);
     if (channelIcon) channelIcons.set(channel.id, channelIcon);
     // Events are already sorted by the site, but sort defensively so stops
     // chain from the chronologically next event across day boundaries.

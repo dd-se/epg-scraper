@@ -84,7 +84,6 @@ describe('provider operational inventory', () => {
       { provider: 'dsmart', args: '--days-forward 2 --keep-channels' },
       { provider: 'tivibu', args: '' },
       { provider: 'tvnu', args: '--days-forward 2 --delay-ms 400' },
-      { provider: 'idmantv', args: '' },
     ]);
   });
 
@@ -105,7 +104,6 @@ describe('provider operational inventory', () => {
       'sporekraniapi',
       'dsmart',
       'tivibu',
-      'idmantv',
     ]);
 
     // The sports profile's contribution is each provider's *sports* subset:
@@ -153,7 +151,7 @@ describe('provider operational inventory', () => {
     // Order must match the profile: the CLI resolves the first file's
     // conflicting slots as the winner.
     const fromList = /--from (\S+)/.exec(packageJson.scripts['merge:sports'])[1];
-    expect(fromList.split(',')).toEqual(['epg_tvplus_TR.xml.gz', 'epg_beinsports_TR.xml.gz', 'epg_digiturkburada_TR.xml.gz', 'epg_sporekraniapi_TR.xml.gz', 'epg_dsmart_TR.xml.gz', 'epg_tivibu_TR.xml.gz', 'epg_idmantv_TR.xml.gz']);
+    expect(fromList.split(',')).toEqual(['epg_tvplus_TR.xml.gz', 'epg_beinsports_TR.xml.gz', 'epg_digiturkburada_TR.xml.gz', 'epg_sporekraniapi_TR.xml.gz', 'epg_dsmart_TR.xml.gz', 'epg_tivibu_TR.xml.gz']);
     expect(packageJson.scripts['merge:sports']).toContain('--sports-only');
     expect(packageJson.scripts['merge:sports']).toContain('--out epg_sports_merged_TR.xml.gz');
   });
@@ -192,7 +190,6 @@ describe('provider operational inventory', () => {
         'sporekraniapi',
         'dsmart',
         'tivibu',
-        'idmantv',
       ],
       args: ['--days-forward', '2', '--delay-ms', '300'],
       output: 'epg_mynet_sports_merged_TR.xml.gz',

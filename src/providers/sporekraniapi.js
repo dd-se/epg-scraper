@@ -1,4 +1,4 @@
-// Spor Ekranı API provider — same nine channels as the SSR adapter, but one
+// Spor Ekranı API provider — same ten channels as the SSR adapter, but one
 // day-scoped GET /events request per requested date. The API publishes event
 // start times only; slots never chain across a response's day boundary.
 
@@ -14,10 +14,11 @@ import {
   CHANNELS,
   CHANNEL_ICON_OVERRIDES,
   CHANNEL_ID_MAP,
+  channelNameKeys,
   normalizeChannelKey,
 } from './sporekrani.js';
 
-export { CHANNEL_ID_MAP, normalizeChannelKey };
+export { CHANNELS, CHANNEL_ID_MAP, normalizeChannelKey };
 
 export const BASE_URL = 'https://api.sporekrani.com/v3/';
 export const APP_ID_ENV = 'SPOREKRANI_API_APP_ID';
@@ -250,9 +251,12 @@ export async function scrape({
 
   return finishResult({
     channels: selectedChannels.map((channel) => {
+      const directoryIcon = channelNameKeys(channel)
+        .map((key) => directoryIcons.get(key))
+        .find(Boolean);
       const icon =
         channelIcons.get(channel.id) ||
-        directoryIcons.get(normalizeChannelKey(channel.name)) ||
+        directoryIcon ||
         CHANNEL_ICON_OVERRIDES[channel.id];
       return icon ? { id: channel.id, name: channel.name, icon } : { id: channel.id, name: channel.name };
     }),

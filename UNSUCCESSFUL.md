@@ -19,15 +19,17 @@ because the sports merge takes only each provider's sports subset):
 | `tvplus` | TRT Spor, TRT Spor Yıldız, A Spor, HT Spor, FB TV, tabii spor, S Sport, S Sport 2, Eurosport 1, Eurosport 2, Sports TV |
 | `beinsports` | beIN Sports 1, beIN Sports 2, beIN Sports 3, beIN Sports 4 |
 | `digiturkburada` | beIN Sports 5, beIN Sports Max 1, beIN Sports Max 2, GS TV |
-| `sporekraniapi` | tabii spor 1, tabii spor 2, tabii spor 3, tabii spor 4, tabii spor 5, tabii spor 6, tabii spor 7, tabii spor 8, S Sport Plus |
+| `sporekraniapi` | tabii spor 1, tabii spor 2, tabii spor 3, tabii spor 4, tabii spor 5, tabii spor 6, tabii spor 7, tabii spor 8, S Sport Plus, İdman TV |
 | `dsmart` | Spor Smart, Spor Smart 2 |
 | `tivibu` | Tivibu Spor, Tivibu Spor 1, Tivibu Spor 2, Tivibu Spor 3, Tivibu Spor 4 |
-| `idmantv` | İdman TV |
 
-Run all seven and merge into one guide:
+(`idmantv` still scrapes İdman TV from the broadcaster's weekly page, but it is
+no longer in the daily CI matrix because `sporekraniapi` carries that channel.)
+
+Run the six CI providers and merge into one guide:
 
 ```bash
-node bin/epg-scraper.js --provider tvplus,beinsports,digiturkburada,sporekraniapi,dsmart,tivibu,idmantv --merge --sports-only
+node bin/epg-scraper.js --provider tvplus,beinsports,digiturkburada,sporekraniapi,dsmart,tivibu --merge --sports-only
 ```
 
 (The offline rebuild from the CI artifacts is `npm run merge:sports`, which

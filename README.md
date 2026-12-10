@@ -85,9 +85,10 @@ masks sensitive query values (`app_id`, `api_key`, `token`, …) and userinfo, s
 a credential-bearing URL cannot leak into output or CI logs.
 
 The Turkish/Azerbaijani sports guide uses `tvplus`, `beinsports`,
-`digiturkburada`, `sporekraniapi`, `dsmart`, `tivibu`, and `idmantv` (36 sports channels together,
+`digiturkburada`, `sporekraniapi`, `dsmart`, and `tivibu` (36 sports channels together,
 with `--sports-only` — TV+ also curates the general-interest lineup, and only its sports
-subset belongs in this feed).
+subset belongs in this feed). `idmantv` remains available for manual runs, but İdman TV
+is carried by `sporekraniapi`, so it is no longer part of the daily CI matrix.
 Separately, `tvnu` covers nine Swedish TV4 sports feeds. See the dedicated
 sections below and `UNSUCCESSFUL.md` for channels still lacking a usable source;
 per-provider implementation notes (transport, coverage window, curated ids,
@@ -876,7 +877,9 @@ node bin/epg-scraper.js --provider digiturkburada --date 2026-09-08 --days-forwa
 ## Providers: sporekraniapi and sporekrani
 
 These adapters cover the feeds no other free source carries: **tabii spor 1-8**
-(match-day simulcast channels) and **S Sport Plus** (D-Smart-only premium feed).
+(match-day simulcast channels), **S Sport Plus** (D-Smart-only premium feed)
+and **İdman TV** (Azerbaijan's sports channel, spelled `Idman TV` by the
+source).
 
 ### Active provider: `sporekraniapi`
 
@@ -892,8 +895,8 @@ These adapters cover the feeds no other free source carries: **tabii spor 1-8**
   accepts an optional `env` (default `process.env`) so tests can inject
   credentials; per-day warnings report a failed request as `HTTP <status>`
   only, and the transport redacts sensitive query values from error messages.
-- One request covers all nine channels for one requested day. Events are
-  retained for every exact curated owner in `channels[]`, so a listed
+- One request covers all ten curated channels for one requested day. Events
+  are retained for every exact curated owner in `channels[]`, so a listed
   simulcast is emitted on each participating tabii feed.
 - The source publishes **start times only**. Stops are derived from the next
   start for that channel inside the same API response; the final start ends at
@@ -907,7 +910,7 @@ These adapters cover the feeds no other free source carries: **tabii spor 1-8**
 # template once and fill in the two values
 cp .env.example .env
 
-# All 9 channels for a seven-day window
+# All 10 channels for a seven-day window
 node bin/epg-scraper.js --provider sporekraniapi --date 2026-09-30
 
 # CI equivalent: the same names arrive from GitHub Secrets
@@ -923,7 +926,7 @@ list from `https://www.sporekrani.com/home/channel/{slug}`. The payload has two
 shapes — the older `common.events[]` with inline channel objects, and the
 current `common.eventRows[]` with numeric ids resolved through
 `common.eventChannels` — and the parser handles both. The current shape serves
-only about two days, not the advertised ~30. It uses nine page requests for a
+only about two days, not the advertised ~30. It uses ten page requests for a
 full guide and chains each start to the next listed event across day
 boundaries. It does not curate the D-Smart Spor Smart feeds; those are sourced
 by `dsmart` below.
@@ -938,14 +941,15 @@ node bin/epg-scraper.js \
   --compare --date 2026-09-30 --out /tmp/sporekrani-benchmark
 ```
 
-Verified live on 2026-09-24: both adapters returned 9 channels, the same two
-S Sport Plus starts, and zero request failures; the first slot matched exactly.
+Verified live on 2026-09-24 (on the nine-channel lineup of the time): both
+adapters returned 9 channels, the same two S Sport Plus starts, and zero
+request failures; the first slot matched exactly.
 For `Panathinaikos - Asvel Villeurbanne`, the SSR baseline ended at
 `2026-10-09T19:30:00+03:00` (the next event nine days later), while the API
 adapter ended at `2026-10-01T00:00:00+03:00`. The API adapter is therefore the
 active CI and sports-merge source. A 7-day run the same day (credentials from
-a local `.env`) returned 52 programmes across the nine channels with zero
-failed requests and every stop inside its own day.
+a local `.env`) returned 52 programmes across the nine channels it then
+carried, with zero failed requests and every stop inside its own day.
 
 ## Provider: dsmart
 
@@ -1029,6 +1033,9 @@ node bin/epg-scraper.js --provider tivibu --date 2026-09-08
   A merged guide legitimately carries both `+03:00` (Turkish channels) and
   `+04:00` (İdman TV) stamps; consumers must compare instants, not strings —
   which the scraper's writer and reader already do.
+- Not in the daily CI matrix: İdman TV is carried by `sporekraniapi`, so this
+  provider stays available for manual runs but the published sports feed no
+  longer depends on it.
 
 ```bash
 # Any day inside the published week (fixture dates: 2026-09-07 .. 2026-09-13)
@@ -1172,7 +1179,7 @@ node bin/epg-scraper.js --provider tvnu --alias-map aliases.tvnu.json --merge --
 ### Sports guide from the sports providers
 ```bash
 # One guide with all 36 scrapeable sports channels
-node bin/epg-scraper.js --provider tvplus,beinsports,digiturkburada,sporekraniapi,dsmart,tivibu,idmantv --merge --sports-only --out epg_sports_merged_TR.xml.gz
+node bin/epg-scraper.js --provider tvplus,beinsports,digiturkburada,sporekraniapi,dsmart,tivibu --merge --sports-only --out epg_sports_merged_TR.xml.gz
 ```
 
 `--sports-only` keeps each provider's sports subset, so TV+'s general-interest
@@ -1182,9 +1189,8 @@ merge:sports` is the same run, offline).
 `tvplus` wins conflicts; `beinsports` fills beIN Sports 1-4;
 `digiturkburada` adds beIN Sports 1-5, Max 1-2 and GS TV (5 / Max / GS TV
 exist nowhere else); `sporekraniapi` adds
-tabii spor 1-8 and S Sport Plus; `dsmart` adds D-Smart's Spor Smart 1-2 from
-D-Smart Go's public Erstream EPG API; `tivibu` adds Tivibu Spor and Tivibu Spor 1-4;
-`idmantv` adds İdman TV (Azerbaijani titles).
+tabii spor 1-8, S Sport Plus and İdman TV; `dsmart` adds D-Smart's Spor Smart 1-2 from
+D-Smart Go's public Erstream EPG API; `tivibu` adds Tivibu Spor and Tivibu Spor 1-4.
 (The workflow publishes this same file as `epg_sports_merged_TR.xml.gz`.)
 
 ## Scheduled scrapes (GitHub Actions)
@@ -1237,7 +1243,7 @@ The `m3u-scraper` workflow gates that job with
 provider runs under job-level `continue-on-error`, which reports the job to
 `needs` — and therefore to `failure()` — as successful, so a `failure()`-gated
 `notify` stays skipped in exactly the case the alert exists for (run
-41401157580: `scrape (idmantv)` failed, `notify` skipped). Its `notify` job
+41401157580: a `scrape` leg failed, `notify` skipped). Its `notify` job
 therefore starts on `if: ${{ !cancelled() }}` and alerts only when a
 `scrape-failed-<provider>` marker artifact exists or another stage reports a
 non-success result; with neither, it exits without sending anything.

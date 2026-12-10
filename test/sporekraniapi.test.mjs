@@ -92,6 +92,31 @@ describe('sporekraniapi API contract', () => {
     expect(() => buildEventsUrl('2026-09-30', credentials)).not.toThrow();
   });
 
+  it('resolves the source ASCII spelling of İdman TV to its curated id', () => {
+    const events = parseApiEnvelope(
+      JSON.stringify({
+        data: [
+          {
+            name: 'Gence - Rilski Sportist',
+            date_time: '2026-09-30 18:00:00',
+            sport_name: 'Basketbol',
+            channels: [{ name: 'Idman TV' }],
+          },
+        ],
+      })
+    );
+
+    expect(parseDayEvents(events, '2026-09-30').slots).toEqual([
+      {
+        channel: 'IDMANTV.tr',
+        date: '2026-09-30',
+        startMin: 18 * 60,
+        title: 'Gence - Rilski Sportist',
+        category: 'Basketbol',
+      },
+    ]);
+  });
+
   it('parses only valid, same-day slots owned by a curated channel', () => {
     const events = parseApiEnvelope(
       JSON.stringify({
@@ -202,7 +227,7 @@ describe('sporekraniapi scrape', () => {
     });
     expect(eventRequests[0].options.headers.accept).toContain('application/json');
     expect(eventRequests[0].options.headers['user-agent']).toContain('Mozilla/5.0');
-    expect(result.channels).toHaveLength(9);
+    expect(result.channels).toHaveLength(10);
     expect(result.channels.find((channel) => channel.id === 'SSPORTPLUS.tr')).toEqual({
       id: 'SSPORTPLUS.tr',
       name: 'S Sport Plus',
@@ -299,6 +324,8 @@ describe('sporekraniapi scrape', () => {
       data: [
         { id: 1104, name: 'tabii Spor 1', icon: 'https://img.sporekrani.com/channels/t1.png' },
         { id: 1105, name: 'tabii Spor 2', icon: 'https://img.sporekrani.com/channels/t2.png' },
+        // The directory spells İdman TV with an ASCII I.
+        { id: 1115, name: 'Idman TV', icon: 'https://img.sporekrani.com/channels/idman.png' },
       ],
     });
     const result = await scrape({
@@ -315,6 +342,10 @@ describe('sporekraniapi scrape', () => {
     );
     expect(result.channels.find((c) => c.id === 'TABIISPOR2.tr').icon).toBe(
       'https://img.sporekrani.com/channels/t2.png'
+    );
+    // ...including one the directory spells differently from the curated name.
+    expect(result.channels.find((c) => c.id === 'IDMANTV.tr').icon).toBe(
+      'https://img.sporekrani.com/channels/idman.png'
     );
     // ...an event logo still wins over the directory (S Sport Plus airs today)...
     expect(result.channels.find((c) => c.id === 'SSPORTPLUS.tr').icon).toBe(

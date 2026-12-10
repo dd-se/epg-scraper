@@ -89,6 +89,10 @@ id needs updating. Swedish (`tvnu`) ids are unchanged.
   Browser mode exposes no response headers, so it keeps the same-site icon.
 - tvplus's default politeness delay is 500 ms (was 400): it is one
   `PlayBillList` request per curated channel per day.
+- `idmantv` leaves the daily CI matrix: `sporekraniapi` now carries İdman TV
+  (`IDMANTV.tr`) from the Spor Ekranı API, so the sports merge keeps the channel
+  without a separate scrape.  The `idmantv` provider stays registered for manual
+  runs.
 
 ### Added
 

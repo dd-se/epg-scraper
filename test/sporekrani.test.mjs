@@ -105,6 +105,18 @@ describe('sporekrani pure parsers', () => {
     expect(events[0].category).toBe('Futbol');
   });
 
+  it('matches a channel through its source-spelling alias', () => {
+    // The site spells it "Idman TV" (ASCII I); the curated name keeps the
+    // official dotted İ, so the alias is what makes the events resolve.
+    const aliased = parseChannelPage(sSportPlus, 'İdman TV', ['Idman TV']);
+    const direct = parseChannelPage(sSportPlus, 'Idman TV');
+    expect(aliased.events).toHaveLength(3);
+    expect(aliased.events).toEqual(direct.events);
+    expect(aliased.channelIcon).toBe(direct.channelIcon);
+    // Without the alias the dotted spelling matches nothing.
+    expect(parseChannelPage(sSportPlus, 'İdman TV').events).toEqual([]);
+  });
+
   it('returns an empty result for an idle (no-events) page', () => {
     expect(parseChannelPage(tabii4, 'tabii Spor 4')).toEqual({ events: [] });
   });
@@ -180,11 +192,13 @@ describe('sporekrani pure parsers', () => {
     expect(mapChannelId('tabii Spor 8')).toBe('TABIISPOR8.tr');
     expect(mapChannelId('S Sport Plus')).toBe('SSPORTPLUS.tr');
     expect(mapChannelId('S SPORT PLUS')).toBe('SSPORTPLUS.tr'); // case/space-insensitive
+    expect(mapChannelId('İdman TV')).toBe('IDMANTV.tr');
+    expect(mapChannelId('Idman TV')).toBe('IDMANTV.tr'); // the site's ASCII spelling
     expect(mapChannelId('Spor Smart')).toBeUndefined(); // now served by dsmart
     expect(mapChannelId('CBC Sport')).toBeUndefined();
     expect(normalizeChannelKey('  tabii   Spor 1 ')).toBe('TABII SPOR 1');
     expect(channelPageUrl('tabii-spor-1')).toBe('https://www.sporekrani.com/home/channel/tabii-spor-1');
-    expect(CHANNELS).toHaveLength(9);
+    expect(CHANNELS).toHaveLength(10);
     for (const channel of CHANNELS) {
       expect(channel.id.endsWith('.tr')).toBe(true);
       expect(channel.slug).toBe(channel.slug.toLowerCase());
@@ -216,9 +230,9 @@ describe('sporekrani scrape (stubbed fetch)', () => {
     });
 
     expect(result.failures).toBe(0);
-    expect(result.channels).toHaveLength(9);
+    expect(result.channels).toHaveLength(10);
     expect(result.channels.map((c) => c.id)).toEqual(CHANNELS.map((c) => c.id));
-    expect(urls).toHaveLength(9); // one fetch per channel — the page covers the whole window
+    expect(urls).toHaveLength(10); // one fetch per channel — the page covers the whole window
     expect(urls.every((u) => u.startsWith('https://www.sporekrani.com/home/channel/'))).toBe(true);
     expect(result.days).toBe(3);
 
@@ -306,7 +320,7 @@ describe('sporekrani scrape (stubbed fetch)', () => {
       fetchOptions: {},
     });
     expect(result.programmes).toEqual([]);
-    expect(result.failures).toBe(9);
+    expect(result.failures).toBe(10);
   });
 });
 

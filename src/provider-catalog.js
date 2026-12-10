@@ -67,7 +67,7 @@ export const PROVIDER_CATALOG = [
   },
   {
     id: 'sporekrani',
-    name: 'Spor Ekranı Yayın Akışı (tabii spor 1-8 / S Sport Plus)',
+    name: 'Spor Ekranı Yayın Akışı (tabii spor 1-8 / S Sport Plus / İdman TV)',
     module: sporekrani,
     ci: {
       enabled: false,
@@ -79,7 +79,7 @@ export const PROVIDER_CATALOG = [
   },
   {
     id: 'sporekraniapi',
-    name: 'Spor Ekranı API (tabii spor 1-8 / S Sport Plus)',
+    name: 'Spor Ekranı API (tabii spor 1-8 / S Sport Plus / İdman TV)',
     module: sporekraniapi,
     browserCompatible: false,
     // --keep-channels: the curated sports feeds are most days off the air, so
@@ -111,7 +111,12 @@ export const PROVIDER_CATALOG = [
     name: 'iDMAN TV (İdman Televiziyası) Həftəlik Proqram',
     module: idmantv,
     timeZone: 'Asia/Baku',
-    ci: { enabled: true, args: [], order: 90 },
+    ci: {
+      enabled: false,
+      order: 90,
+      reason: 'İdman TV is carried by sporekraniapi.',
+      coveredBy: ['sporekraniapi'],
+    },
     sports: { live: true },
   },
   {
@@ -151,7 +156,9 @@ export const COMMAND_PROFILES = {
   // No `aliasMap`: the providers curate the same id for every channel they
   // share, so a merged guide needs no id reconciliation.
   mynetSports: {
-    providerIds: ['mynet', ...PROVIDER_CATALOG.filter((entry) => entry.sports.live).map((entry) => entry.id)],
+    // The CI sports providers: `idmantv` stays registered for manual runs, but
+    // İdman TV comes from `sporekraniapi`, so listing both would scrape it twice.
+    providerIds: ['mynet', ...ciSportsProviders().map((entry) => entry.id)],
     args: ['--days-forward', '2', '--delay-ms', '300'],
     output: 'epg_mynet_sports_merged_TR.xml.gz',
   },
