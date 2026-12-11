@@ -20,7 +20,8 @@
 // end of day for the last slot), matching the mynet provider's convention.
 
 import { decodeEntities } from '../entities.js';
-import { fetchText, fetchResponseWithRetry, createPoliteFetch } from '../http.js';
+import { fetchText, createPoliteFetch } from '../http.js';
+import { iconIsLive } from './icons.js';
 import {
   weekDays,
   weekdayIndex,
@@ -81,10 +82,6 @@ export const CHANNEL_ICON_OVERRIDES = {
     'https://www.digiturkburada.com.tr/kanal3/kanal-buyuk/bein-sports-hd-4-buyuk.png',
 };
 
-// A real badge is a few kilobytes; the site's retired-path placeholder is
-// 70 bytes of 1x1 PNG, which must never become a channel icon.
-const MIN_ICON_BYTES = 200;
-
 export { normalizeChannelKey };
 
 export function mapChannelId(name) {
@@ -127,39 +124,6 @@ function cleanLogoUrl(value) {
   const url = value.trim();
   if (!/^https?:\/\/[^\s|]+$/.test(url)) return undefined;
   return url;
-}
-
-// Probe `url` for a usable image.  Returns true (adopt it), false (answered
-// but unusable — warn and keep the source icon), or null when the transport
-// cannot be judged: browser mode exposes no response headers.  The probe uses
-// the same retrying, timeout-bounded transport (and polite wrapper) as page
-// fetches, and never throws: a dead override costs only the better icon, not
-// the guide.  The HTTP content type must be an image so an HTML error page
-// cannot pass, and a body below MIN_ICON_BYTES rejects the 1x1 placeholder
-// served for retired paths.
-async function iconIsLive(url, options = {}) {
-  // An icon is optional: at most one retry, and a caller's --retries 0 means
-  // no retry at all, unlike the page budget.
-  const retries = Math.min(1, Number.isInteger(options.retries) ? options.retries : 1);
-  try {
-    const response = await fetchResponseWithRetry(url, {
-      ...options,
-      method: 'GET',
-      headers: { accept: 'image/png,image/*;q=0.9,*/*;q=0.5' },
-      retries,
-    });
-    // The browser fetcher returns rendered HTML with no headers; an override
-    // is optional, so leave the same-site icon alone instead of calling this a
-    // failed probe.
-    const headers = response?.headers;
-    if (!headers || typeof headers.get !== 'function') return null;
-    const type = String(headers.get('content-type') || '').toLowerCase();
-    if (!type.startsWith('image/')) return false;
-    const body = await response.text();
-    return body.length >= MIN_ICON_BYTES;
-  } catch {
-    return false;
-  }
 }
 
 // Parse a yayin-akisi page into the channels it advertises (activeLeagues).

@@ -23,6 +23,20 @@ const response = (body, { ok = true, status = 200 } = {}) => ({
   status,
   text: async () => body,
 });
+const pngResponse = () => ({
+  ok: true,
+  status: 200,
+  headers: new Headers({ 'content-type': 'image/png' }),
+  text: async () => '\uFFFDPNG' + 'x'.repeat(500),
+});
+const deadResponse = () => ({
+  ok: false,
+  status: 404,
+  body: { cancel: async () => {} },
+  text: async () => '',
+});
+const isIconUrl = (url) =>
+  Object.values(CHANNEL_ICON_OVERRIDES).some((icon) => String(url) === icon);
 
 describe('sporekraniapi API contract', () => {
   it('builds the authenticated events URL and unwraps the data envelope', () => {
@@ -216,9 +230,13 @@ describe('sporekraniapi scrape', () => {
       politenessDelayMs: 0,
     });
 
-    const eventRequests = requests.filter((request) => request.url.includes('/v3/events'));
-    expect(requests).toHaveLength(2);
-    expect(requests[0].url).toContain('/v3/channels');
+    // The ten per-channel icon probes are not API calls.
+    const apiRequests = requests.filter((request) =>
+      request.url.startsWith('https://api.sporekrani.com/')
+    );
+    const eventRequests = apiRequests.filter((request) => request.url.includes('/v3/events'));
+    expect(apiRequests).toHaveLength(2);
+    expect(apiRequests[0].url).toContain('/v3/channels');
     expect(eventRequests).toHaveLength(1);
     expect(Object.fromEntries(new URL(eventRequests[0].url).searchParams)).toEqual({
       app_id: 'test-app',
@@ -259,6 +277,7 @@ describe('sporekraniapi scrape', () => {
       fetchImpl: async (url) => {
         const request = new URL(url);
         if (request.pathname.endsWith('/channels')) return response('{"data":[]}');
+        if (!request.pathname.endsWith('/events')) return pngResponse();
         const day = request.searchParams.get('day');
         requestedDays.push(day);
         if (day === '2026-09-30') return response('Not Found', { ok: false, status: 404 });
@@ -309,11 +328,15 @@ describe('sporekraniapi scrape', () => {
       maxChannels: 8,
     });
 
+    // The stub's day payload has no response headers, so the icon probes are
+    // unjudgeable and only the event logo (S Sport Plus) survives.
     expect(result.channels).toEqual(
       CHANNELS.slice(0, 8).map((channel) => ({
         id: channel.id,
         name: channel.name,
-        ...(CHANNEL_ICON_OVERRIDES[channel.id] ? { icon: CHANNEL_ICON_OVERRIDES[channel.id] } : {}),
+        ...(channel.id === 'SSPORTPLUS.tr'
+          ? { icon: 'https://img.sporekrani.com/channels/s-sport-plus.png' }
+          : {}),
       }))
     );
     expect(result.programmes).toEqual([]);
@@ -330,8 +353,13 @@ describe('sporekraniapi scrape', () => {
     });
     const result = await scrape({
       dates: ['2026-09-30'],
-      fetchImpl: async (url) =>
-        String(url).includes('/v3/channels') ? response(directory) : response(dayFixture),
+      fetchImpl: async (url) => {
+        const target = String(url);
+        if (target.includes('/v3/channels')) return response(directory);
+        if (target.includes('/v3/events')) return response(dayFixture);
+        // Dead high-resolution assets: the directory/event artwork must stay.
+        return deadResponse();
+      },
       log: () => {},
       politenessDelayMs: 0,
     });
@@ -351,9 +379,33 @@ describe('sporekraniapi scrape', () => {
     expect(result.channels.find((c) => c.id === 'SSPORTPLUS.tr').icon).toBe(
       'https://img.sporekrani.com/channels/s-sport-plus.png'
     );
-    // ...and tabii Spor 8, absent from the directory, falls back to its pinned logo.
-    expect(result.channels.find((c) => c.id === 'TABIISPOR8.tr').icon).toBe(
-      CHANNEL_ICON_OVERRIDES['TABIISPOR8.tr']
+    // ...and tabii Spor 8, absent from the directory with a dead override,
+    // stays logoless instead of resurrecting wrong artwork.
+    expect(result.channels.find((c) => c.id === 'TABIISPOR8.tr').icon).toBeUndefined();
+  });
+
+  it('prefers the high-resolution broadcaster logos when the probes return real images', async () => {
+    const result = await scrape({
+      dates: ['2026-09-30'],
+      fetchImpl: async (url) => {
+        const target = String(url);
+        if (target.includes('/v3/channels')) return response('{"data":[]}');
+        if (target.includes('/v3/events')) return response(dayFixture);
+        return pngResponse();
+      },
+      log: () => {},
+      politenessDelayMs: 0,
+    });
+
+    for (const channel of CHANNELS) {
+      expect(result.channels.find((c) => c.id === channel.id).icon).toBe(
+        CHANNEL_ICON_OVERRIDES[channel.id]
+      );
+    }
+    // Even S Sport Plus, whose event payload carries its own logo, adopts the
+    // 1024x1024 brand asset.
+    expect(result.channels.find((c) => c.id === 'SSPORTPLUS.tr').icon).toBe(
+      'https://static.ssportplus.com/wp-content/uploads/2025/11/S_Sport_Plus_Logo.png'
     );
   });
 
@@ -501,8 +553,12 @@ describe('sporekraniapi CLI integration', () => {
         icon: `https://img.sporekrani.com/channels/${channel.id.toLowerCase()}.png`,
       })),
     });
-    globalThis.fetch = async (url) =>
-      String(url).includes('/v3/channels') ? response(directory) : response('{"data":[]}');
+    globalThis.fetch = async (url) => {
+      const target = String(url);
+      if (target.includes('/v3/channels')) return response(directory);
+      if (target.includes('/v3/events')) return response('{"data":[]}');
+      return isIconUrl(target) ? pngResponse() : response('{"data":[]}');
+    };
     const out = path.join(tmpDir, 'channels-only.xml.gz');
     const exit = await runCli({
       argv: [

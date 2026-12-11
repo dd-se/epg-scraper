@@ -142,7 +142,11 @@ describe('CLI env file wiring', () => {
 
     expect(exit).toBe(0);
     expect(existsSync(path.join(tmpDir, 'guide.xml.gz'))).toBe(true);
-    expect(requests).toHaveLength(2);
+    // One directory call + one events call; the ten per-channel icon probes
+    // are not API requests.
+    expect(
+      requests.filter((url) => url.startsWith('https://api.sporekrani.com/'))
+    ).toHaveLength(2);
     expect(requestParams()).toMatchObject({ app_id: 'from-file', api_key: 'from-file-key' });
     expect(stdout.join('')).toContain('env: .env: applied 2/2 variable(s)');
   });

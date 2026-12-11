@@ -12,6 +12,7 @@ import {
   channelPageUrl,
   scrape,
   CHANNELS,
+  CHANNEL_ICON_OVERRIDES,
 } from '../src/providers/sporekrani.js';
 import { runCli } from '../src/cli.js';
 
@@ -26,6 +27,18 @@ const sSportPlus = fixture('s-sport-plus.html');
 const sporSmart = fixture('spor-smart.html'); // current eventRows/eventChannels payload
 
 const response = (html) => ({ ok: true, status: 200, text: async () => html });
+const pngResponse = () => ({
+  ok: true,
+  status: 200,
+  headers: new Headers({ 'content-type': 'image/png' }),
+  text: async () => '\uFFFDPNG' + 'x'.repeat(500),
+});
+const deadResponse = () => ({
+  ok: false,
+  status: 404,
+  body: { cancel: async () => {} },
+  text: async () => '',
+});
 
 // A tiny synthetic page so the parser's channel filter is tested against an
 // event that airs on *another* channel (the real fixtures are pre-filtered
@@ -232,8 +245,13 @@ describe('sporekrani scrape (stubbed fetch)', () => {
     expect(result.failures).toBe(0);
     expect(result.channels).toHaveLength(10);
     expect(result.channels.map((c) => c.id)).toEqual(CHANNELS.map((c) => c.id));
-    expect(urls).toHaveLength(10); // one fetch per channel — the page covers the whole window
-    expect(urls.every((u) => u.startsWith('https://www.sporekrani.com/home/channel/'))).toBe(true);
+    // One fetch per channel — the page covers the whole window — plus one
+    // probe per high-resolution icon override.  The stub answers the probes
+    // without response headers, so they are unjudgeable and leave the source
+    // icons untouched.
+    const pageUrls = urls.filter((u) => u.includes('/home/channel/'));
+    expect(pageUrls).toHaveLength(10);
+    expect(urls).toHaveLength(10 + Object.keys(CHANNEL_ICON_OVERRIDES).length);
     expect(result.days).toBe(3);
 
     // tabii spor 1: 5 events all inside the window; tabii 2: 3; tabii 3: 2;
@@ -263,6 +281,55 @@ describe('sporekrani scrape (stubbed fetch)', () => {
     expect(ssp.length).toBeGreaterThan(0);
     expect(ssp.every((p) => ['2026-09-08', '2026-09-09', '2026-09-10'].includes(p.start.slice(0, 10))))
       .toBe(true);
+  });
+
+  it('prefers the high-resolution broadcaster logos when the probe returns a real image', async () => {
+    const result = await scrape({
+      dates: ['2026-09-08'],
+      fetchImpl: async (url) => {
+        const target = String(url);
+        return target.startsWith('https://www.sporekrani.com/home/channel/')
+          ? bySlug(target)
+          : pngResponse();
+      },
+      log: () => {},
+      politenessDelayMs: 0,
+    });
+
+    for (const channel of CHANNELS) {
+      expect(result.channels.find((c) => c.id === channel.id).icon).toBe(
+        CHANNEL_ICON_OVERRIDES[channel.id]
+      );
+    }
+    // The live tabii Spor 1 logo replaces the small Spor Ekranı artwork.
+    expect(result.channels.find((c) => c.id === 'TABIISPOR1.tr').icon).toBe(
+      'https://cms-tabii-public-image.tabii.com/int/43216_0-0-1500-1500.png'
+    );
+  });
+
+  it('keeps the Spor Ekranı icon when a high-resolution asset is unavailable', async () => {
+    const logs = [];
+    const result = await scrape({
+      dates: ['2026-09-08'],
+      fetchImpl: async (url) => {
+        const target = String(url);
+        return target.startsWith('https://www.sporekrani.com/home/channel/')
+          ? bySlug(target)
+          : deadResponse();
+      },
+      log: (line) => logs.push(line),
+      politenessDelayMs: 0,
+    });
+
+    expect(result.channels.find((c) => c.id === 'TABIISPOR1.tr').icon).toBe(
+      'https://img.sporekrani.com/channels/72276f1d-f504-4c98-9ce7-410e047cb7ee.png'
+    );
+    // The empty pages have no source logo, so their dead overrides leave them
+    // logoless instead of resurrecting wrong artwork.
+    expect(result.channels.find((c) => c.id === 'TABIISPOR4.tr').icon).toBeUndefined();
+    expect(logs.filter((line) => line.includes('icon override unavailable'))).toHaveLength(
+      Object.keys(CHANNEL_ICON_OVERRIDES).length
+    );
   });
 
   it('derives stop from the next event, chaining across day boundaries', async () => {
@@ -317,7 +384,8 @@ describe('sporekrani scrape (stubbed fetch)', () => {
       },
       log: () => {},
       politenessDelayMs: 0,
-      fetchOptions: {},
+      // No retry backoff: every page and every icon probe fails immediately.
+      fetchOptions: { retries: 0 },
     });
     expect(result.programmes).toEqual([]);
     expect(result.failures).toBe(10);

@@ -3,6 +3,7 @@
 // start times only; slots never chain across a response's day boundary.
 
 import { fetchText, createPoliteFetch } from '../http.js';
+import { iconIsLive } from './icons.js';
 import {
   defaultDates,
   deriveStartOnlyProgrammes,
@@ -249,17 +250,33 @@ export async function scrape({
     log(`ok:   ${day}: ${daySlots.length} programme starts`);
   }
 
+  const channels = [];
+  for (const channel of selectedChannels) {
+    const directoryIcon = channelNameKeys(channel)
+      .map((key) => directoryIcons.get(key))
+      .find(Boolean);
+    let icon = channelIcons.get(channel.id) || directoryIcon;
+    // Prefer the broadcaster's high-resolution logo, but only while it is
+    // really served: the event/directory artwork stays as fallback.
+    const override = CHANNEL_ICON_OVERRIDES[channel.id];
+    if (override) {
+      const live = await iconIsLive(override, {
+        ...inputFetchOptions,
+        fetchImpl: politeFetch,
+      });
+      if (live === true) {
+        icon = override;
+      } else if (live === false) {
+        log(`warn: ${channel.name} icon override unavailable — keeping the source icon`);
+      }
+    }
+    channels.push(
+      icon ? { id: channel.id, name: channel.name, icon } : { id: channel.id, name: channel.name }
+    );
+  }
+
   return finishResult({
-    channels: selectedChannels.map((channel) => {
-      const directoryIcon = channelNameKeys(channel)
-        .map((key) => directoryIcons.get(key))
-        .find(Boolean);
-      const icon =
-        channelIcons.get(channel.id) ||
-        directoryIcon ||
-        CHANNEL_ICON_OVERRIDES[channel.id];
-      return icon ? { id: channel.id, name: channel.name, icon } : { id: channel.id, name: channel.name };
-    }),
+    channels,
     programmes,
     days: activeDates.length,
     failures,

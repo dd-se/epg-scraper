@@ -87,6 +87,13 @@ id needs updating. Swedish (`tvnu`) ids are unchanged.
   site's 70-byte 1×1 placeholder keeps the icon parsed from
   `activeLeagues[].image`, so a third-party asset can never break a guide.
   Browser mode exposes no response headers, so it keeps the same-site icon.
+- **Spor Ekranı channel icons prefer high-resolution broadcaster assets** over
+  the small `img.sporekrani.com` artwork: tabii Spor 1–8 use tabii's
+  1500×1500 CDN logos, S Sport Plus its 1024×1024 mark, and İdman TV its
+  1466×585 brand asset. Both `sporekrani` and `sporekraniapi` probe each URL
+  once per scrape through the polite transport and keep the source icon when
+  an asset is dead; the probe is now shared with `beinsports` in
+  `src/providers/icons.js`.
 - tvplus's default politeness delay is 500 ms (was 400): it is one
   `PlayBillList` request per curated channel per day.
 - `idmantv` leaves the daily CI matrix: `sporekraniapi` now carries İdman TV

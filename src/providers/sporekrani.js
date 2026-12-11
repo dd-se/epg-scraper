@@ -29,6 +29,7 @@
 // last event), matching the mynet/beinsports/digiturkburada convention.
 
 import { fetchText, createPoliteFetch } from '../http.js';
+import { iconIsLive } from './icons.js';
 import {
   wallToIso,
   normalizeChannelKey,
@@ -78,16 +79,34 @@ export const CHANNEL_ID_MAP = Object.fromEntries(
   CHANNELS.flatMap((c) => channelNameKeys(c).map((key) => [key, c.id]))
 );
 
-// Last-resort channel logos, keyed by XMLTV id, for a curated channel the
-// source's own logo feeds cannot serve.  `sporekraniapi` reads the Spor Ekranı
-// channel directory for logos, but that directory has no record for **tabii
-// Spor 8** (the feed is dormant: no channel entry and no event across the
-// sampled window), so its logo is pinned from tabii's own CDN — the
-// broadcaster's canonical asset.  Everything else comes live from the
-// directory or the event payload, so this map should stay tiny.
+// High-resolution broadcaster logos, keyed by XMLTV id.  Spor Ekranı's own
+// channel artwork (`img.sporekrani.com/channels/…`) is small and inconsistent,
+// so both adapters prefer these assets: tabii's 1500×1500 CDN logos for tabii
+// Spor 1-8, S Sport Plus's 1024×1024 mark, and İdman TV's 1466×585 brand
+// asset.  The URLs are third-party and can disappear without notice, so
+// scrape() probes each one through the polite transport and keeps the source
+// icon on a dead asset — a missing logo never fails a guide.
 export const CHANNEL_ICON_OVERRIDES = {
+  'TABIISPOR1.tr':
+    'https://cms-tabii-public-image.tabii.com/int/43216_0-0-1500-1500.png',
+  'TABIISPOR2.tr':
+    'https://cms-tabii-public-image.tabii.com/int/43211_0-0-1500-1500.png',
+  'TABIISPOR3.tr':
+    'https://cms-tabii-public-image.tabii.com/int/43212_0-0-1500-1500.png',
+  'TABIISPOR4.tr':
+    'https://cms-tabii-public-image.tabii.com/int/43213_0-0-1500-1500.png',
+  'TABIISPOR5.tr':
+    'https://cms-tabii-public-image.tabii.com/int/43214_0-0-1500-1500.png',
+  'TABIISPOR6.tr':
+    'https://cms-tabii-public-image.tabii.com/int/43215_0-0-1500-1500.png',
+  'TABIISPOR7.tr':
+    'https://cms-tabii-public-image.tabii.com/int/51611_0-0-1500-1500.png',
   'TABIISPOR8.tr':
     'https://cms-tabii-public-image.tabii.com/int/60593_0-0-1500-1500.png',
+  'SSPORTPLUS.tr':
+    'https://static.ssportplus.com/wp-content/uploads/2025/11/S_Sport_Plus_Logo.png',
+  'IDMANTV.tr':
+    'https://upload.wikimedia.org/wikipedia/commons/2/2b/%C4%B0dman_TV_%282019%29.png',
 };
 
 export function mapChannelId(name) {
@@ -290,6 +309,20 @@ export async function scrape({
       });
     }
     log(`ok:   ${channel.name}: ${events.length} events in page, ${inWindow} in window`);
+  }
+
+  // Prefer the broadcaster's high-resolution logo, but only while it is
+  // really served: the Spor Ekranı artwork parsed from each page stays in
+  // place when the asset is gone.
+  for (const channel of channels) {
+    const url = CHANNEL_ICON_OVERRIDES[channel.id];
+    if (!url) continue;
+    const live = await iconIsLive(url, fetchOptions);
+    if (live === true) {
+      channelIcons.set(channel.id, url);
+    } else if (live === false) {
+      log(`warn: ${channel.name} icon override unavailable — keeping the source icon`);
+    }
   }
 
   // Dedupe exact repeats and return in the canonical (channel, start) order.

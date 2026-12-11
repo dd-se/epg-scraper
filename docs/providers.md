@@ -121,8 +121,12 @@ a channel display name at `finishResult()`) — lives in
   normalized name → logo map, `buildChannelsUrl()`) covers the idle feeds —
   most tabii spor simulcasts carry no events on most days, so the event
   payload alone leaves them logoless. The directory omits tabii spor 8 (no
-  channel record at all), so that one id falls back to
-  `CHANNEL_ICON_OVERRIDES` in `sporekrani.js` (tabii's own CDN). A failed
+  channel record at all). Both sources rank below the high-resolution
+  broadcaster logos in `CHANNEL_ICON_OVERRIDES` (`sporekrani.js`): tabii
+  Spor 1-8 use tabii's 1500×1500 CDN assets, S Sport Plus its 1024×1024 mark
+  and İdman TV its 1466×585 brand asset. Each URL is probed once per run
+  through the polite transport; a dead asset, a non-image answer or a body
+  under 200 bytes keeps the Spor Ekranı artwork. A failed
   directory costs the idle channels their icon, not the schedule. The daily CI
   scrape passes `--keep-channels`, so a window whose only events are elsewhere
   still writes the curated channel list (with logos) for the published sports
@@ -141,7 +145,10 @@ a channel display name at `finishResult()`) — lives in
   `eventRows`, even though the D-Smart feeds it used to carry now belong to
   `dsmart.js`. The current shape serves only ~2 days (not the advertised 30),
   so dates outside it are skipped; one fetch per channel, stops chain across
-  the list. It remains registered for provider-to-provider benchmarking but is
+  the list. Icons prefer the same high-resolution broadcaster assets as
+  `sporekraniapi` (`CHANNEL_ICON_OVERRIDES`): each is probed once per run and
+  the page's own `channels[].icon` stays when the asset is unavailable. It
+  remains registered for provider-to-provider benchmarking but is
   **excluded from CI** — only `sporekraniapi` and `dsmart` are scraped in the
   daily job.
 - `dsmart.js` — D-Smart Go's Erstream EPG API. The channel page
