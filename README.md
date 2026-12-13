@@ -501,7 +501,7 @@ nothing. The committed [`m3u.config.json`](m3u.config.json) is the file the
 
 | Field | Type · default | Meaning | CLI override |
 | --- | --- | --- | --- |
-| `path` | string · `playlist.m3u` | Output file. | `--m3u-out` |
+| `path` | string · `playlist.m3u` | Output file. Every run also writes the direct-form `_v2` sibling. | `--m3u-out` |
 | `gzip` | boolean · `false` | Write `path + ".gz"` (`node:zlib` level 9). | — |
 
 `--m3u-report`, `--m3u-dry-run`, `--m3u-list` and `--m3u-live-*` are CLI-only;
@@ -557,7 +557,8 @@ Drop any field and that channel falls back to the sources' own value; setting
 
 #### Name and id contract
 
-The published `playlist.m3u` is consumed by a name-keyed player that matches a
+The published playlists (`playlist.m3u`, and the direct form
+`playlist_v2.m3u`) are consumed by a name-keyed player that matches a
 channel to its XMLTV guide **by folded display name** (lowercase,
 Turkish-insensitively, word breaks kept), and whose parser refuses a `tvg-id`
 it does not recognise. Three rules follow, and the config satisfies them via
@@ -611,13 +612,25 @@ share one `tvg-id`/`tvg-name`, land in one group and stay contiguous, best rung
 first. A rung publishes no icon of its own, so the channel's icon is taken from
 whichever copy has one and stamped on them all.
 
-Every curated entry carries two static request headers, emitted as
-`#EXTVLCOPT` lines in a fixed order:
+Every curated entry carries two static request headers. One `--m3u` run
+writes two files: `playlist.m3u` sends curated entries through the homeproxy,
+and `playlist_v2.m3u` is the direct form below.
 
 ```
 #EXTVLCOPT:http-header=X-LHD-Agent: {"platform":"android","app":"stream.tv.online",…}
 #EXTVLCOPT:http-header=User-Agent: Mozilla/5.0%20(Linux;%20Android%2013;…)
 ```
+
+In `playlist.m3u` the same two values sit in the URL instead, encoded once:
+
+```
+http://10.0.0.3:8081/https/uae.iptv2022.com/sh/TV24/index.m3u8?filter.tracks=a1v1v2v3v4&__h_X-LHD-Agent=%7B...%7D&__h_User-Agent=Mozilla%2F5.0%20...
+```
+
+The router decodes each value once, sends it as a header upstream, and passes
+the original query through untouched. Child and segment requests inherit both
+headers. This file works only on the home network; change the router address
+in `src/m3u/curated.js` (`ROUTER_BASE`).
 
 The `X-LHD-Agent` value is compact JSON and arrives byte-identically, quotes
 intact: a `#EXTVLCOPT` line is not an attribute, so the writer only strips
@@ -706,7 +719,7 @@ run from home) and read `deadEntries` before trusting the drop.
 | Flag | Meaning |
 | --- | --- |
 | `--m3u <config.json>` | enter playlist mode (required) |
-| `--m3u-out <path>` | output playlist (default `playlist.m3u`, gzip off) |
+| `--m3u-out <path>` | output playlist base (default `playlist.m3u`, gzip off); the direct form goes to the `_v2` sibling |
 | `--m3u-sources <a,b>` | override the config's source list |
 | `--m3u-want` / `--m3u-exclude <pats>` | append to the selection |
 | `--m3u-style <style>` | `numbered` \| `parenthesized` \| `none` \| `backup` \| `source` \| `keep-first` \| `fail` |
@@ -1314,18 +1327,26 @@ is already red.
 merged IPTV playlist from the committed `m3u.config.json` daily at 06:20 UTC
 (5 hours 50 minutes after the guide scrape's 00:30 UTC schedule),
 drops streams that fail the config's liveness probe, and publishes the result to
-the **same** rolling `latest` release, so
-`releases/latest/download/playlist.m3u` is a stable URL beside the guides. It
-runs on its own schedule and concurrency group, and only (re)places the
-`playlist.m3u` asset (`omitNameDuringUpdate`/`omitBodyDuringUpdate`), leaving the
-guide workflow's release name, notes and `epg_*.xml.gz` assets untouched. The
-playlist is validated (`#EXTM3U` header plus at least one `#EXTINF`) before it
-can replace the asset, and a build that fails all three attempts leaves
-yesterday's playlist live. `playlist.m3u` itself is gitignored — it is a build
-output, not a checked-in snapshot — so to review a change, regenerate it
-locally with `node bin/epg-scraper.js --m3u m3u.config.json --m3u-out
-playlist.m3u --m3u-report m3u-report.json`. Both workflows are also
-dispatchable by hand from the Actions tab.
+the **same** rolling `latest` release, so both playlist forms are stable URLs
+beside the guides:
+
+```
+https://github.com/OWNER/REPO/releases/latest/download/playlist.m3u
+https://github.com/OWNER/REPO/releases/latest/download/playlist_v2.m3u
+```
+
+It runs on its own schedule and concurrency group, and only (re)places those two
+assets (`omitNameDuringUpdate`/`omitBodyDuringUpdate` keep the release metadata;
+`replacesArtifacts` deletes same-name assets only), leaving the guide workflow's
+release name, notes and `epg_*.xml.gz` assets untouched. Both playlists are
+validated (`#EXTM3U` header, at least one `#EXTINF`, and equal entry counts)
+before they can replace the assets, and a build that fails all three attempts
+leaves yesterday's playlists live. The playlists are gitignored build outputs, so
+to review a change, regenerate them locally with
+`node bin/epg-scraper.js --m3u m3u.config.json --m3u-out playlist.m3u
+--m3u-report m3u-report.json` (this writes both `playlist.m3u` and
+`playlist_v2.m3u`). Both workflows are also dispatchable by hand from the
+Actions tab.
 
 ### Using the guide in an IPTV app
 
@@ -1340,12 +1361,16 @@ https://github.com/OWNER/REPO/releases/latest/download/epg_mynet_TR.xml.gz
 https://github.com/OWNER/REPO/releases/latest/download/epg_tvnu_SE.xml.gz
 ```
 
-The playlist workflow publishes its playlist to the same release, so use this
-URL in an IPTV player's M3U/playlist field:
+The playlist workflow publishes both playlist forms to the same release, so use
+one of these URLs in an IPTV player's M3U/playlist field:
 
 ```
 https://github.com/OWNER/REPO/releases/latest/download/playlist.m3u
+https://github.com/OWNER/REPO/releases/latest/download/playlist_v2.m3u
 ```
+
+`playlist.m3u` sends the curated channels through the homeproxy (reachable only
+on the home network); `playlist_v2.m3u` is the direct form that works anywhere.
 
 The repository must be **public** — release assets on private repos require
 authentication, which IPTV apps can't do. Workflow run artifacts (the run's

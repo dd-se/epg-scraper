@@ -249,6 +249,9 @@ function finalizeEntry(entry, seenIds, { inferTvgId = true, allowSharedIdentity 
     // where each source's own label survives to the writer.
     groupTitle: canonicalGroupTitle(entry.group || ''),
     url: entry.url,
+    // Homeproxy form for curated rungs only. Written only in playlist.m3u;
+    // the report prints `url` (upstream), never this, so no header value leaks.
+    ...(entry.routerUrl ? { routerUrl: entry.routerUrl } : {}),
     vlcOptions: entry.vlcOptions || [],
     // Structured request headers, kept beside the rendered `#EXTVLCOPT` lines so
     // the liveness probe sends what the entry declares.  Only a curated entry

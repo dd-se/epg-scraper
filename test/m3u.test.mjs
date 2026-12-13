@@ -29,7 +29,7 @@ import { generateM3U, writeM3U, validateM3uResult, sanitizeRawLine } from '../sr
 import { collectEntries, buildM3uReport } from '../src/m3u/collect.js';
 import { loadM3uConfig, ConfigError, expandEnvVars } from '../src/m3u/config.js';
 import { probeEntries, probeHeadersFor, classifyProbeFailure } from '../src/m3u/liveness.js';
-import { CURATED_FEEDS, CURATED_HEADERS, CURATED_UA_FALLBACK, curatedEntries } from '../src/m3u/curated.js';
+import { CURATED_FEEDS, CURATED_HEADERS, CURATED_UA_FALLBACK, curatedEntries, routerUrlFor, ROUTER_BASE } from '../src/m3u/curated.js';
 import { CHANNEL_CATALOG, catalogGroupOverrides, catalogIdentityOverrides, catalogWantPatterns, EPG_NAME_CONTRACT, CATALOG_EPG_GAPS } from '../src/m3u/channels.js';
 import { runCli } from '../src/cli.js';
 
@@ -880,6 +880,24 @@ describe('Yedek* expansion', () => {
     ]);
   });
 
+  it('a backup inherits neither the parent headers, EXTVLCOPT lines nor its router URL', () => {
+    // Without the explicit clears, `{ ...entry }` would hand the backup the
+    // preferred feed's homeproxy URL and gate headers.
+    const parent = entry({
+      name: 'ATV',
+      url: 'http://primary/1.m3u8',
+      headers: { 'X-LHD-Agent': '{"platform":"android"}' },
+      vlcOptions: ['http-header=X-LHD-Agent: {"platform":"android"}'],
+      routerUrl: 'http://10.0.0.3:8081/https/primary/1.m3u8?__h_X-LHD-Agent=%7B%7D',
+      attributes: { yedek: 'http://b1/1.m3u8' },
+    });
+    const { entries } = expandYedek([parent]);
+    const backup = entries.find((e) => e.url === 'http://b1/1.m3u8');
+    expect(backup.headers).toEqual({});
+    expect(backup.vlcOptions).toEqual([]);
+    expect(backup.routerUrl).toBe('');
+  });
+
   it('trims the long copy tail and counts the drop', () => {
     const entries = Array.from({ length: 13 }, (_, i) =>
       entry({ name: 'A Spor', tvgId: 'ASpor.tr', url: `http://a/${i}` }));
@@ -1654,6 +1672,58 @@ describe('curated feeds — per-entry headers', () => {
     }
   });
 
+  it('builds the exact homeproxy URL for 24 TV (one decode at the router)', () => {
+    const rung = CURATED_FEEDS.find((f) => f.id === '24tv.tr').rungs[0];
+    const url = routerUrlFor(rung.url);
+    const expected = 'http://10.0.0.3:8081/https/uae.iptv2022.com/sh/TV24/index.m3u8?filter.tracks=a1v1v2v3v4&__h_X-LHD-Agent=%7B%22platform%22%3A%22android%22%2C%22app%22%3A%22stream.tv.online%22%2C%22version_name%22%3A%221.4.0%22%2C%22version_code%22%3A%2237%22%2C%22sdk%22%3A%2233%22%2C%22name%22%3A%22Pixel%22%2C%22device_id%22%3A%22a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d%22%2C%22is_huawei%22%3A%220%22%7D&__h_User-Agent=Mozilla%2F5.0%20%28Linux%3B%20Android%2013%3B%20Pixel%20Build%2FTP1A.220624.014%3B%20wv%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Version%2F4.0%20Chrome%2F110.0.0.0%20Mobile%20Safari%2F537.36';
+    expect(url).toBe(expected);
+    // Round trip: one decode gives the exact current header values.
+    const q = new URL(url).searchParams;
+    expect(q.get('filter.tracks')).toBe('a1v1v2v3v4');
+    expect(q.get('__h_X-LHD-Agent')).toBe(agent);
+    expect(JSON.parse(q.get('__h_X-LHD-Agent'))).toEqual(JSON.parse(agent));
+    expect(q.get('__h_User-Agent')).toBe(decodeURIComponent(ua));
+    expect(url).not.toContain('%2520');
+    // Idempotent, and every curated rung builds a router URL.
+    expect(routerUrlFor(url)).toBe(url);
+    for (const entry of curatedEntries()) expect(entry.routerUrl.startsWith(`${ROUTER_BASE}/https/uae.iptv2022.com/`)).toBe(true);
+  });
+
+  it('routerUrlFor: __h_ guard keys on parsed query keys, not substrings', () => {
+    // A `__h_` substring in the path or in a query value is ordinary upstream
+    // data; the old text.includes('__h_') guard returned those unchanged.
+    expect(routerUrlFor('https://example.com/sh/__h_x/index.m3u8?filter.tracks=a1'))
+      .toContain(`${ROUTER_BASE}/https/example.com/sh/__h_x/index.m3u8?filter.tracks=a1&__h_X-LHD-Agent=`);
+    expect(routerUrlFor('https://example.com/a.m3u8?x=__h_foo'))
+      .toContain(`${ROUTER_BASE}/https/example.com/a.m3u8?x=__h_foo&__h_X-LHD-Agent=`);
+    // An actual __h_ query *key* is idempotent, as before.
+    expect(routerUrlFor('https://example.com/a.m3u8?__h_Foo=bar'))
+      .toBe('https://example.com/a.m3u8?__h_Foo=bar');
+    // No-query URL gets a bare `?`; fragment dropped; non-default port kept;
+    // unparseable returned unchanged.
+    expect(routerUrlFor('https://example.com/a.m3u8'))
+      .toContain(`${ROUTER_BASE}/https/example.com/a.m3u8?__h_X-LHD-Agent=`);
+    expect(routerUrlFor('https://example.com:8443/a.m3u8?x=1#frag'))
+      .toContain(`${ROUTER_BASE}/https/example.com:8443/a.m3u8?x=1&__h_`);
+    expect(routerUrlFor('https://example.com/a.m3u8?x=1#frag')).not.toContain('#frag');
+    expect(routerUrlFor('not-a-url')).toBe('not-a-url');
+    expect(routerUrlFor('')).toBe('');
+    // A header value whose `%` makes decodeURIComponent throw is caught and
+    // kept raw, then encoded once (`%` -> `%25`).
+    const bad = routerUrlFor('https://example.com/a.m3u8', { 'X-LHD-Agent': 'a%ZZb', 'User-Agent': 'a%20b' });
+    expect(bad).toContain('__h_X-LHD-Agent=a%25ZZb');
+    expect(bad).toContain('__h_User-Agent=a%20b');
+  });
+
+  it('router form: no EXTVLCOPT lines for curated entries, fetched entries keep theirs', () => {
+    const text = generateM3U({ entries: curatedEntries() }, { allowSharedIdentity: true, routerCurated: true });
+    expect(text).not.toContain('#EXTVLCOPT');
+    expect(text).toContain('__h_X-LHD-Agent=');
+    const fetched = generateM3U({ entries: [{ name: 'X', tvgId: 'x.tr', url: 'http://a.example/1.m3u8', vlcOptions: ['http-user-agent=VLC'] }] }, { routerCurated: true });
+    expect(fetched).toContain('#EXTVLCOPT:http-user-agent=VLC');
+    expect(fetched).toContain('http://a.example/1.m3u8');
+  });
+
   it('writes the X-LHD-Agent JSON byte-identically, quotes and all', () => {
     const text = generateM3U({ entries: curatedEntries() }, { allowSharedIdentity: true });
     expect(text).toContain(`#EXTVLCOPT:http-header=X-LHD-Agent: ${agent}`);
@@ -1830,6 +1900,49 @@ describe('CLI --m3u mode', () => {
     expect(text).toContain(',ATV\n');
   });
 
+  it('writes both files: homeproxy playlist.m3u and direct playlist_v2.m3u', async () => {
+    const config = writeConfig(localSources());
+    const code = await run(['--m3u', config]);
+    expect(code).toBe(0);
+    const v1Path = path.join(dir, 'playlist.m3u');
+    const v2Path = path.join(dir, 'playlist_v2.m3u');
+    expect(fs.existsSync(v1Path)).toBe(true);
+    expect(fs.existsSync(v2Path)).toBe(true);
+    const v1 = fs.readFileSync(v1Path, 'utf8');
+    const v2 = fs.readFileSync(v2Path, 'utf8');
+    // Homeproxy file: curated ATV rung goes through the router, no header lines for it.
+    expect(v1).toContain(`${ROUTER_BASE}/https/uae.iptv2022.com/sh/ATV_tr/index.m3u8?filter.tracks=a1v1v2v3v4&__h_X-LHD-Agent=`);
+    expect(v1).toContain('__h_User-Agent=');
+    expect(v1).not.toContain('#EXTVLCOPT:http-header=X-LHD-Agent');
+    // Direct file: upstream URL plus EXTVLCOPT headers, no router address.
+    expect(v2).toContain('https://uae.iptv2022.com/sh/ATV_tr/index.m3u8?filter.tracks=a1v1v2v3v4');
+    expect(v2).toContain('#EXTVLCOPT:http-header=X-LHD-Agent:');
+    expect(v2).not.toContain('__h_X-LHD-Agent');
+    expect(v2).not.toContain('10.0.0.3');
+    // Same entries in both files.
+    const count = (t) => (t.match(/^#EXTINF:/gm) || []).length;
+    expect(count(v1)).toBe(count(v2));
+    expect(count(v1)).toBeGreaterThan(0);
+  });
+
+  it('derives the _v2 sibling for uppercase and extensionless output names', async () => {
+    const config = writeConfig(localSources());
+    expect(await run(['--m3u', config, '--m3u-out', path.join(dir, 'UPPER.M3U')])).toBe(0);
+    expect(fs.existsSync(path.join(dir, 'UPPER_v2.m3u'))).toBe(true);
+    expect(await run(['--m3u', config, '--m3u-out', path.join(dir, 'noext')])).toBe(0);
+    expect(fs.existsSync(path.join(dir, 'noext_v2.m3u'))).toBe(true);
+  });
+
+  it('never writes a router URL or a header value into the report', async () => {
+    const reportPath = path.join(dir, 'report.json');
+    expect(await run(['--m3u', writeConfig(localSources()), '--m3u-report', reportPath])).toBe(0);
+    const report = fs.readFileSync(reportPath, 'utf8');
+    expect(report).not.toContain('__h_');
+    expect(report).not.toContain(ROUTER_BASE);
+    expect(report).not.toContain('device_id');
+    expect(report).not.toContain('stream.tv.online');
+  });
+
   it('honours --m3u-out and --m3u-style', async () => {
     const config = writeConfig(localSources());
     const target = path.join(dir, 'custom.m3u');
@@ -1837,6 +1950,19 @@ describe('CLI --m3u mode', () => {
     expect(code).toBe(0);
     const text = fs.readFileSync(target, 'utf8');
     expect(text).toContain('ATV B2');
+    expect(fs.existsSync(path.join(dir, 'custom_v2.m3u'))).toBe(true);
+  });
+
+  it('a failed v2 write is partial success: v1 kept, exit 1, both names in the error', async () => {
+    // Make the _v2 path a directory so its write fails after v1 succeeded.
+    fs.mkdirSync(path.join(dir, 'playlist_v2.m3u'));
+    const code = await run(['--m3u', writeConfig(localSources())]);
+    expect(code).toBe(1);
+    expect(fs.existsSync(path.join(dir, 'playlist.m3u'))).toBe(true);
+    const errText = err.join('\n');
+    expect(errText).toContain('playlist.m3u');
+    expect(errText).toContain('playlist_v2.m3u');
+    expect(errText).toContain('failed to write');
   });
 
   it('writes the .gz the log announces when output.gzip is on', async () => {
@@ -1848,6 +1974,8 @@ describe('CLI --m3u mode', () => {
     expect(code).toBe(0);
     expect(fs.existsSync(path.join(dir, 'playlist.m3u.gz'))).toBe(true);
     expect(fs.existsSync(path.join(dir, 'playlist.m3u'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'playlist_v2.m3u.gz'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'playlist_v2.m3u'))).toBe(false);
     const line = out.find((l) => l.includes('wrote'));
     expect(line).toContain('playlist.m3u.gz');
     // The announced name is the file that exists.
@@ -1863,6 +1991,8 @@ describe('CLI --m3u mode', () => {
     expect(await run(['--m3u', config])).toBe(0);
     expect(fs.existsSync(path.join(dir, 'playlist.m3u.gz'))).toBe(true);
     expect(fs.existsSync(path.join(dir, 'playlist.m3u.gz.gz'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'playlist_v2.m3u.gz'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'playlist_v2.m3u.gz.gz'))).toBe(false);
   });
 
   it('drops a stale .gz suffix when gzip is off', async () => {
@@ -1870,6 +2000,8 @@ describe('CLI --m3u mode', () => {
     expect(await run(['--m3u', config])).toBe(0);
     expect(fs.existsSync(path.join(dir, 'playlist.m3u'))).toBe(true);
     expect(fs.existsSync(path.join(dir, 'playlist.m3u.gz'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'playlist_v2.m3u'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'playlist_v2.m3u.gz'))).toBe(false);
   });
 
   it('exits 1 for a missing config file', async () => {
@@ -1912,14 +2044,19 @@ describe('CLI --m3u mode', () => {
     const code = await run(['--m3u', writeConfig(localSources()), '--m3u-dry-run']);
     expect(code).toBe(0);
     expect(fs.existsSync(path.join(dir, 'playlist.m3u'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'playlist_v2.m3u'))).toBe(false);
     expect(out.join('\n')).toContain('nothing fetched, nothing written');
+    expect(out.join('\n')).toContain('output: ');
+    expect(out.join('\n')).toContain('playlist_v2.m3u');
   });
 
   it('--m3u-list prints the plan and exits 0 without writing', async () => {
     const code = await run(['--m3u', writeConfig(localSources()), '--m3u-list']);
     expect(code).toBe(0);
     expect(fs.existsSync(path.join(dir, 'playlist.m3u'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'playlist_v2.m3u'))).toBe(false);
     expect(out.join('\n')).toContain('want:');
+    expect(out.join('\n')).toContain('playlist_v2.m3u');
   });
 
   it('writes the JSON report only when asked', async () => {

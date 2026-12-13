@@ -92,3 +92,10 @@ A static request header a playlist entry carries (the app's gate header and its
 The per-playback `X-Session-ID` is *not* an entry header: it is generated per
 rung at probe time and never written to the playlist.
 _Avoid_: HTTP header, cookie
+
+**Router URL**:
+The homeproxy form of a curated rung's URL: the router base, the upstream
+scheme/host/path, the original query, then the entry headers as `__h_<name>`
+query values, each percent-encoded exactly once. It is written only to
+`playlist.m3u`; `playlist_v2.m3u` keeps the upstream URL and its `#EXTVLCOPT`
+headers. _Avoid_: Proxy URL, rewritten URL, gateway link

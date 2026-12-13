@@ -245,6 +245,13 @@ Development tooling includes a static file server in
       inherits neither (`expandYedek()` blanks its `vlcOptions` and `headers`).
       `X-Session-ID` is never written: the probe generates a fresh UUID v4 per
       rung.
+      One `--m3u` run writes two files: `playlist.m3u` sends curated rungs
+      through the homeproxy (`ROUTER_BASE` + `routerUrlFor()`: the same two
+      header values as `__h_*` query values, encoded once so the router does
+      one decode; the probe still tests the direct upstream URL with
+      `headers`), and `playlist_v2.m3u` is the direct `#EXTVLCOPT` form.
+      `routerUrl` is stamped only on curated entries, cleared by `Yedek*`
+      expansion, and never printed by the report (which prints `url`).
     - `channels.js` — the curated, data-driven `CHANNEL_CATALOG` that decides
       which channels a run selects, and optionally declares each one's
       `group-title` (Turkish labels that outrank the sources' own), permanent
@@ -338,8 +345,10 @@ daily CI matrix, since `sporekraniapi` carries its channel.
   result type (`{ entries, failures, sources, stats }`), reached through its own
   flag and never mixed with a guide flag. It gathers channel entries from
   several M3U sources, keeps only the requested channels, groups the same
-  channel across sources, renames the extra copies and writes one playlist
-  (`playlist.m3u`, gzip off). The requested channels come from the curated,
+  channel across sources, renames the extra copies and, from one fetch and one
+  probe, writes two playlists: `playlist.m3u` (curated entries through the
+  homeproxy) and `playlist_v2.m3u` (the direct form), gzip off by default. The
+  requested channels come from the curated,
   **data-driven** `CHANNEL_CATALOG` in `src/m3u/channels.js` (the config's
   `want` and `--m3u-want` append to it; `"catalog": false` disables it),
   mirroring how the EPG side keeps its curated channel ids in each adapter's
@@ -597,10 +606,10 @@ category always reads in the guide's own language.
   first; stage only the files that belong to the change.
 - Commit source, tests, docs and fixtures. Secrets/API keys, scratch files
   and scraper output (`epg_*.xml`, `epg_*.xml.gz`, `playlist.m3u`,
-  `m3u-report.json` — all gitignored) stay out of history. `playlist.m3u` has
-  no snapshot to keep: the `m3u-scraper` workflow rebuilds and publishes it as
-  a release asset, and a local review regenerates it with
-  `node bin/epg-scraper.js --m3u m3u.config.json --m3u-out playlist.m3u
+  `playlist_v2.m3u`, `m3u-report.json` — all gitignored) stay out of history.
+  The playlists have no snapshot to keep: the `m3u-scraper` workflow rebuilds
+  and publishes them as release assets, and a local review regenerates them
+  with `node bin/epg-scraper.js --m3u m3u.config.json --m3u-out playlist.m3u
   --m3u-report m3u-report.json`.
 - Only commit lockfile changes when dependencies actually changed.
 - An agent session stops at the commit: pushing, deploying and releasing wait

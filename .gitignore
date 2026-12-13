@@ -8,6 +8,8 @@ epg_*.xml.gz
 # m3u playlist output
 playlist.m3u
 playlist.m3u.gz
+playlist_v2.m3u
+playlist_v2.m3u.gz
 m3u-report.json
 
 # local scratch / fetched reference files

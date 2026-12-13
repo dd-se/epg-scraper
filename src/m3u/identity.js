@@ -695,6 +695,7 @@ export function expandYedek(entries, options = {}) {
         // gets no headers: a fallback rung must carry its own, and inheriting
         // the parent's would make the backup look like the preferred feed.
         attributes: {},
+        routerUrl: '',
         vlcOptions: [],
         headers: {},
         isBackup: true,

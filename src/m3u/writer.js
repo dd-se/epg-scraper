@@ -84,7 +84,7 @@ export function validateM3uResult(result, options = {}) {
   // CHANNEL, repeated across its alternate feeds.  That is exactly what a
   // name-keyed consumer requires (it keys failover off the id), so the duplicate
   // checks below are suspended rather than weakened — every other rule applies.
-  const { allowSharedIdentity = false } = options;
+  const { allowSharedIdentity = false, routerCurated = false } = options;
   const entries = result && Array.isArray(result.entries) ? result.entries : null;
   if (!entries) throw new Error('generateM3U: result.entries must be an array');
 
@@ -115,7 +115,8 @@ export function validateM3uResult(result, options = {}) {
       ids.add(id.toLowerCase());
     }
 
-    const url = sanitizeStreamUrl(entry && entry.url);
+    const emittedUrl = routerCurated && entry && entry.routerUrl ? entry.routerUrl : entry && entry.url;
+    const url = sanitizeStreamUrl(emittedUrl);
     if (!url) throw new Error(`generateM3U: ${at} ("${name}") has no stream URL`);
     let parsed;
     try {
@@ -141,8 +142,8 @@ export function validateM3uResult(result, options = {}) {
  * reference playlists.
  */
 export function generateM3U(result, options = {}) {
-  const { keepAttributes = DEFAULT_KEEP_ATTRIBUTES, allowSharedIdentity = false } = options;
-  const entries = validateM3uResult(result, { allowSharedIdentity });
+  const { keepAttributes = DEFAULT_KEEP_ATTRIBUTES, allowSharedIdentity = false, routerCurated = false } = options;
+  const entries = validateM3uResult(result, { allowSharedIdentity, routerCurated });
 
   const lines = ['#EXTM3U'];
   for (const entry of entries) {
@@ -165,11 +166,14 @@ export function generateM3U(result, options = {}) {
 
     const prefix = attributes.length ? `#EXTINF:-1 ${attributes.join(' ')},` : '#EXTINF:-1,';
     lines.push(prefix + name);
-    for (const option of entry.vlcOptions || []) {
-      const text = sanitizeRawLine(option);
-      if (text) lines.push(`#EXTVLCOPT:${text}`);
+    const useRouter = routerCurated && entry.routerUrl;
+    if (!useRouter) {
+      for (const option of entry.vlcOptions || []) {
+        const text = sanitizeRawLine(option);
+        if (text) lines.push(`#EXTVLCOPT:${text}`);
+      }
     }
-    lines.push(sanitizeStreamUrl(entry.url));
+    lines.push(sanitizeStreamUrl(useRouter ? entry.routerUrl : entry.url));
   }
   return lines.join('\n') + '\n';
 }
@@ -179,9 +183,9 @@ export function generateM3U(result, options = {}) {
  * `node:zlib` level 9 via `pipeline()`.
  */
 export async function writeM3U(result, options = {}) {
-  const { outputPath, gzip = false, keepAttributes, allowSharedIdentity } = options;
+  const { outputPath, gzip = false, keepAttributes, allowSharedIdentity, routerCurated } = options;
   if (!outputPath) throw new Error('writeM3U: outputPath is required');
-  const text = generateM3U(result, { keepAttributes, allowSharedIdentity });
+  const text = generateM3U(result, { keepAttributes, allowSharedIdentity, routerCurated });
   const fs = await import('node:fs');
   const out = fs.createWriteStream(outputPath);
   const source = Readable.from([text]);

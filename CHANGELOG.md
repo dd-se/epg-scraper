@@ -19,6 +19,12 @@ id needs updating. Swedish (`tvnu`) ids are unchanged.
   fetched copy of its channel; all rungs of a channel keep one `tvg-id` and stay
   contiguous, best rung first. A `Yedek*` backup never inherits its parent's
   headers.
+- **Two playlist files per `--m3u` run.** `playlist.m3u` now sends curated
+  entries through the homeproxy (`http://10.0.0.3:8081/<scheme>/<host>/<path>?<query>&__h_X-LHD-Agent=...&__h_User-Agent=...`):
+  the same two header values as the direct form, percent-encoded once so the
+  router does one standard decode, sets them upstream, and passes the original
+  query through; child and segment URLs inherit them. `playlist_v2.m3u` is the
+  previous direct form, byte for byte. One fetch, one probe, two writes.
 - **Per-entry request headers on those entries.** Two `#EXTVLCOPT` lines
   (`http-header=X-LHD-Agent: …` then `http-header=User-Agent: …`). The
   `X-LHD-Agent` JSON is emitted byte-identically: `#EXTVLCOPT` bodies now go

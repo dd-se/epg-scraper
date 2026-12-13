@@ -3,6 +3,7 @@
 # so players fetch it from a stable URL:
 #
 #   https://github.com/dd-se/epg-scraper/releases/latest/download/playlist.m3u
+#   https://github.com/dd-se/epg-scraper/releases/latest/download/playlist_v2.m3u
 #
 # (Replace OWNER/REPO with this repository's path. The repo must be public —
 # release assets on private repos need authentication, which players can't do.
@@ -13,15 +14,16 @@
 # to the same release so one base URL serves both products. This workflow never
 # touches the release metadata (omitNameDuringUpdate / omitBodyDuringUpdate):
 # epg-scraper owns the release name and body; this job only (re)places the
-# playlist asset. Their scheduled starts are 5 hours 50 minutes apart: the
+# playlist assets. Their scheduled starts are 5 hours 50 minutes apart: the
 # guide scrape runs at 00:30 UTC and this one at 06:20 UTC.
 #
 # Resilience model (a source flaps, a CDN throttles a datacenter IP):
 # - The build is retried (3 attempts with backoff) and runs with hardened
 #   transport flags (--retries/--timeout-ms/--retry-delay-ms).
-# - The playlist is validated (#EXTM3U header plus at least one #EXTINF) before
-#   it can replace the release asset, so a truncated fetch never overwrites
-#   yesterday's good playlist.
+# - The playlist is validated (#EXTM3U header plus at least one #EXTINF, and
+#   matching entry counts across the two files) before it can replace the
+#   release assets, so a truncated fetch never overwrites yesterday's good
+#   playlist.
 # - The committed config enables the liveness probe (3 retries with linear
 #   backoff), so streams that don't answer are dropped before publish.
 # - A failed build leaves the previous release asset untouched.
@@ -68,8 +70,9 @@ jobs:
       # norm (5xx/429/TCP reset from datacenter IPs). The CLI already retries
       # per request; this loop additionally retries the whole build so one bad
       # minute doesn't lose the playlist. The job still exits non-zero after 3
-      # failed attempts so the failure stays visible — the publish job refuses
-      # to touch the release when the build failed.
+      # failed attempts so the failure stays visible; the publish job
+      # re-validates the downloaded pair and refuses to touch the release
+      # unless both files are present and consistent.
       - name: Build playlist (with retries)
         id: build
         run: |
@@ -78,16 +81,25 @@ jobs:
           code=1
           while [ "$attempt" -le "$max_attempts" ]; do
             echo "Attempt $attempt/$max_attempts: build playlist"
+            # Start each attempt clean: a pair left by an earlier failed
+            # attempt must never be what the validation step publishes.
+            rm -f playlist.m3u playlist_v2.m3u playlist.m3u.gz playlist_v2.m3u.gz m3u-report.json
             # Hardened transport: more per-request retries and a generous hard
             # timeout for slow datacenter links; linear backoff between
             # attempts. The report keeps URLs redacted.
-            if node bin/epg-scraper.js --m3u m3u.config.json \
+            #
+            # Capture the exit code with `||` (not `if node ...; then ...; fi`
+            # followed by `code=$?`): after an `if` with no matching branch bash
+            # reports 0, which would mask every failed attempt and exit the step
+            # green. The `||` form is also exempt from the runner's `bash -e`,
+            # so a failed attempt still reaches the retry logic.
+            code=0
+            node bin/epg-scraper.js --m3u m3u.config.json \
               --m3u-report m3u-report.json \
-              --retries 4 --timeout-ms 30000 --retry-delay-ms 1000; then
-              code=0
+              --retries 4 --timeout-ms 30000 --retry-delay-ms 1000 || code=$?
+            if [ "$code" -eq 0 ]; then
               break
             fi
-            code=$?
             echo "::warning::Playlist build attempt $attempt/$max_attempts failed (exit $code)"
             if [ "$attempt" -lt "$max_attempts" ]; then
               sleep $((attempt * 20))
@@ -101,7 +113,7 @@ jobs:
 
       - name: List output
         if: always()
-        run: ls -la playlist.m3u m3u-report.json 2>/dev/null || echo "::warning::No playlist produced"
+        run: ls -la playlist.m3u playlist_v2.m3u m3u-report.json 2>/dev/null || echo "::warning::No playlist produced"
 
       # A truncated or half-parsed playlist must never overwrite yesterday's
       # good asset: require a plausible size, the #EXTM3U header and at least
@@ -109,6 +121,13 @@ jobs:
       - name: Validate playlist
         if: always()
         run: |
+          # The asset names below are uncompressed .m3u. If the config ever
+          # turns gzip on, fail with the real reason instead of the generic
+          # "No playlist produced" further down.
+          if [ -f playlist.m3u.gz ] || [ -f playlist_v2.m3u.gz ]; then
+            echo "::error::gzip playlist output found, but this workflow publishes playlist.m3u and playlist_v2.m3u; set output.gzip to false in m3u.config.json"
+            exit 1
+          fi
           if [ ! -f playlist.m3u ]; then
             echo "::error::No playlist produced — refusing to publish"
             exit 1
@@ -127,6 +146,26 @@ jobs:
           echo "Entries: $entries"
           if [ "$entries" -eq 0 ]; then
             echo "::error::playlist.m3u has no #EXTINF entries"
+            exit 1
+          fi
+          if [ ! -f playlist_v2.m3u ]; then
+            echo "::error::No direct-form playlist produced — refusing to publish"
+            exit 1
+          fi
+          size_v2=$(stat -c%s playlist_v2.m3u)
+          echo "playlist_v2.m3u: ${size_v2} bytes"
+          if [ "$size_v2" -lt 1024 ]; then
+            echo "::error::playlist_v2.m3u is suspiciously small (${size_v2} bytes)"
+            exit 1
+          fi
+          if ! head -c 4096 playlist_v2.m3u | grep -q '#EXTM3U'; then
+            echo "::error::playlist_v2.m3u has no #EXTM3U header"
+            exit 1
+          fi
+          entries_v2=$(grep -c '^#EXTINF' playlist_v2.m3u || true)
+          echo "Entries (direct): $entries_v2"
+          if [ "$entries_v2" -ne "$entries" ]; then
+            echo "::error::playlist_v2.m3u entry count ($entries_v2) differs from playlist.m3u ($entries)"
             exit 1
           fi
 
@@ -164,13 +203,14 @@ jobs:
           name: playlist
           path: |
             playlist.m3u
+            playlist_v2.m3u
             m3u-report.json
           retention-days: 7
           if-no-files-found: warn
 
-  # (Re)publish the playlist as an asset on the same rolling "latest" release
+  # (Re)publish the playlist as assets on the same rolling "latest" release
   # the guide workflow uses. Runs even when the build failed so the downloaded
-  # artifact is re-validated — a failed build simply cannot replace the asset.
+  # artifact is re-validated: the release is only touched when both files pass.
   publish:
     needs: build
     if: ${{ !cancelled() }}
@@ -219,10 +259,31 @@ jobs:
             echo "::error::$f has no #EXTINF entries — refusing to touch the release"
             exit 1
           fi
+          f2=dist/playlist_v2.m3u
+          if [ ! -f "$f2" ]; then
+            echo "::error::No direct-form playlist artifact to publish — refusing to touch the release"
+            exit 1
+          fi
+          size2=$(stat -c%s "$f2")
+          echo "$f2: ${size2} bytes"
+          if [ "$size2" -lt 1024 ]; then
+            echo "::error::$f2 too small (${size2} bytes) — refusing to touch the release"
+            exit 1
+          fi
+          if ! head -c 4096 "$f2" | grep -q '#EXTM3U'; then
+            echo "::error::$f2 has no #EXTM3U header — refusing to touch the release"
+            exit 1
+          fi
+          entries2=$(grep -c '^#EXTINF' "$f2" || true)
+          echo "Entries (direct): $entries2"
+          if [ "$entries2" -ne "$entries" ]; then
+            echo "::error::$f2 entry count ($entries2) differs from $f ($entries) — refusing to touch the release"
+            exit 1
+          fi
 
       # omitNameDuringUpdate / omitBodyDuringUpdate keep epg-scraper's release
-      # name and provider notes intact; replacesArtifacts only swaps the
-      # playlist asset (the XMLTV assets are left alone). The name is a
+      # name and provider notes intact; replacesArtifacts only swaps the two
+      # playlist assets by name (the XMLTV assets are left alone). The name is a
       # create-time fallback used only if this workflow ever creates the
       # release first.
       - name: Publish to "latest" release
@@ -234,9 +295,13 @@ jobs:
           makeLatest: true
           allowUpdates: true
           replacesArtifacts: true
+          # With replacesArtifacts the old same-name assets are deleted before
+          # the new ones upload, so a merely-warned upload failure could leave
+          # the release with only one of the pair. Fail the job instead.
+          artifactErrorsFailBuild: true
           omitNameDuringUpdate: true
           omitBodyDuringUpdate: true
-          artifacts: dist/playlist.m3u
+          artifacts: dist/playlist.m3u,dist/playlist_v2.m3u
 
   # Failure-only status alert, POSTed to an ntfy topic. Both jobs are in
   # `needs`, so the alert covers the build as well as the publish — the

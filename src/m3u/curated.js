@@ -114,6 +114,57 @@ export const CURATED_FEEDS = [
   },
 ];
 
+// Homeproxy (router) base for `playlist.m3u`. The router reads `__h_*` query
+// values, sets them as headers upstream, and passes the original query
+// (`filter.tracks=...`) through untouched. Child and segment URLs returned
+// through it inherit both headers. This LAN address is intentional: the
+// homeproxy file works only on the home network; `playlist_v2.m3u` is the
+// direct form. Verified live against 24 TV (manifest, child, segments).
+export const ROUTER_BASE = 'http://10.0.0.3:8081';
+
+// Strict percent-encoding for a header value in a query string: keep only
+// unreserved bytes (`A-Z a-z 0-9 - _ . ~`), encode everything else. The
+// stored User-Agent is already percent-encoded (`%20`); it is decoded once
+// here so the router has the least work to do — one standard decode.
+//
+// Caveat: because of that decode, a header value containing a *literal* `%xx`
+// sequence changes meaning (`%20` becomes a space, then re-encodes to `%20`:
+// same bytes, different value). Every stored value is either raw text with no
+// `%` or already percent-encoded, so the two cases cannot collide today; a
+// future header whose real value contains `%` must be stored percent-encoded.
+function encodeHeaderValue(value) {
+  let raw = String(value == null ? '' : value);
+  try { raw = decodeURIComponent(raw); } catch { /* keep raw text */ }
+  return encodeURIComponent(raw).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+/**
+ * Homeproxy form of a curated URL:
+ * `<router>/<scheme>/<host><path>?<old query>&__h_X-LHD-Agent=...&__h_User-Agent=...`
+ * Idempotent; an unparseable URL is returned unchanged.
+ */
+export function routerUrlFor(url, headers = CURATED_HEADERS, base = ROUTER_BASE) {
+  const text = String(url == null ? '' : url).trim();
+  if (!text) return text;
+  let parsed;
+  try { parsed = new URL(text); } catch { return text; }
+  // Idempotence keys on the parsed query only: a `__h_` substring in the path
+  // or in a query *value* is ordinary upstream data, not a router URL.
+  for (const key of parsed.searchParams.keys()) {
+    if (key.startsWith('__h_')) return text;
+  }
+  const scheme = parsed.protocol.replace(/:$/, '');
+  const parts = [];
+  const oldQuery = parsed.search ? parsed.search.slice(1) : '';
+  if (oldQuery) parts.push(oldQuery);
+  for (const name of CURATED_HEADER_ORDER) {
+    const value = headers && headers[name];
+    if (typeof value === 'string' && value !== '') parts.push(`__h_${name}=${encodeHeaderValue(value)}`);
+  }
+  const query = parts.length ? `?${parts.join('&')}` : '';
+  return `${String(base).replace(/\/+$/, '')}/${scheme}/${parsed.host}${parsed.pathname}${query}`;
+}
+
 /**
  * The header map rendered as `#EXTVLCOPT` option bodies, in the stable order.
  *
@@ -158,6 +209,7 @@ export function curatedEntries(feeds = CURATED_FEEDS) {
         group: feed.group,
         attributes: {},
         url: rung.url,
+        routerUrl: routerUrlFor(rung.url, headers),
         vlcOptions: [...vlcOptions],
         headers: { ...headers },
         quality: rung.quality || '',

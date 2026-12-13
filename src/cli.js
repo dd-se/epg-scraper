@@ -141,7 +141,9 @@ M3U playlist mode (no EPG, no XMLTV):
                         --merge, --compare, --from, --browser, --stealth,
                         --alias-map, --date or --max-channels.  Output defaults
                         to playlist.m3u (gzip off by default; set the
-                        config's output.gzip to true to compress it).
+                        config's output.gzip to true to compress it). One run
+                        writes two files: playlist.m3u (curated entries via
+                        the homeproxy) and playlist_v2.m3u (the direct form).
   --m3u-out <path>      output playlist (default: the config's output.path)
   --m3u-sources <urls>  comma-separated source URLs/paths, overriding the config
   --m3u-want <patterns> append channel globs to the config's want list.  The
@@ -590,6 +592,16 @@ function playlistOutputPath(outputPath, gzip) {
   return gzip ? `${stripped}.gz` : stripped;
 }
 
+// Sibling `_v2` path for the same playlist: `playlist.m3u` ->
+// `playlist_v2.m3u`, `custom.tar.m3u.gz` -> `custom.tar_v2.m3u.gz`.  A name
+// without an `.m3u` suffix gets one: `custom` -> `custom_v2.m3u`.
+function playlistV2Path(outputPath) {
+  const gz = /[.]gz$/i.test(String(outputPath));
+  const bare = gz ? String(outputPath).slice(0, -3) : String(outputPath);
+  const v2 = /[.]m3u$/i.test(bare) ? bare.replace(/[.]m3u$/i, '_v2.m3u') : `${bare}_v2.m3u`;
+  return gz ? `${v2}.gz` : v2;
+}
+
 // An explicit --out resolved against the working directory, or the mode's own
 // default base name when the flag was not passed.
 function guideOutputPath(context, defaultBase) {
@@ -775,6 +787,7 @@ async function runM3uMode({ values, cwd, log, fail, delayMs, transportOptions })
   if (values['m3u-list'] || values['m3u-dry-run']) {
     for (const source of plan.sources) log(`  source ${source.id}: ${source.url}`);
     log(`  output: ${outputPath}`);
+    log(`  output (direct): ${playlistV2Path(outputPath)}`);
     if (values['m3u-list']) log(`  want: ${plan.want.join(', ') || '(all channels)'}`);
     log(values['m3u-dry-run'] ? 'm3u: dry run — nothing fetched, nothing written' : 'm3u: plan resolved');
     return 0;
@@ -846,8 +859,29 @@ async function runM3uMode({ values, cwd, log, fail, delayMs, transportOptions })
     gzip: useGzip,
     keepAttributes: plan.keepAttributes,
     allowSharedIdentity: plan.style === 'none',
+    routerCurated: true,
   });
   log(`m3u: wrote ${result.entries.length} entries -> ${outputPath} (${written.bytes} bytes)`);
+  // Second file: the direct form, unchanged. Curated entries keep their
+  // #EXTVLCOPT headers and upstream URLs here; `playlist.m3u` above sends
+  // them through the homeproxy. One fetch, one probe, two writes. A failure
+  // here is partial success: the homeproxy file above is complete, so say
+  // so explicitly and exit 1 rather than just propagating the bare error.
+  const v2Path = playlistV2Path(outputPath);
+  let writtenV2;
+  try {
+    writtenV2 = await writeM3U(result, {
+      outputPath: v2Path,
+      gzip: useGzip,
+      keepAttributes: plan.keepAttributes,
+      allowSharedIdentity: plan.style === 'none',
+      routerCurated: false,
+    });
+  } catch (error) {
+    fail(`wrote ${outputPath} (${result.entries.length} entries) but failed to write ${v2Path}: ${errorMessage(error)}`);
+    return 1;
+  }
+  log(`m3u: wrote ${result.entries.length} entries -> ${v2Path} (${writtenV2.bytes} bytes)`);
   if (result.failures.length > 0) {
     log(`m3u: ${result.failures.length} source(s) failed during the run`);
   }
