@@ -16,6 +16,7 @@
 // run it at home, not on a CI runner, or you will over-drop.  This is why
 // probing is opt-in and why every dropped entry is reported.
 
+import { randomUUID } from 'node:crypto';
 import { DEFAULT_UA } from '../http.js';
 
 // Only the head of the body is inspected; a manifest is small and reading a
@@ -64,14 +65,47 @@ async function readHead(response, limit) {
   return Buffer.concat(chunks).subarray(0, limit).toString('utf8');
 }
 
-async function probeOnce(url, options, { expectManifest = true } = {}) {
+/**
+ * The headers one probe sends: the default UA, the entry's own headers on top,
+ * and — only when the entry carries headers — a fresh `X-Session-ID`.
+ *
+ * The session id is dynamic and owned by the app: it is generated here, never
+ * read from the playlist, and never written back.  A literal value in a
+ * published playlist would be shared by every viewer and every session.  One id
+ * is generated per rung, so a fallback feed never reuses the preferred feed's.
+ *
+ * Names are lower-cased before merging: `Headers` would otherwise combine
+ * `user-agent` and `User-Agent` into one comma-joined, invalid value.
+ */
+export function probeHeadersFor(entry) {
+  const headers = { 'user-agent': DEFAULT_UA };
+  const declared = entry && entry.headers && typeof entry.headers === 'object' ? entry.headers : null;
+  if (!declared || Object.keys(declared).length === 0) return headers;
+  for (const [name, value] of Object.entries(declared)) {
+    headers[String(name).toLowerCase()] = String(value);
+  }
+  headers['x-session-id'] = randomUUID();
+  return headers;
+}
+
+// The probe's own copy of `probeHeadersFor()`'s result, keyed by entry, so the
+// manifest and the first segment of one rung share one session id.
+function mergeHeaders(extra) {
+  const headers = { 'user-agent': DEFAULT_UA };
+  for (const [name, value] of Object.entries(extra || {})) {
+    headers[String(name).toLowerCase()] = String(value);
+  }
+  return headers;
+}
+
+async function probeOnce(url, options, { expectManifest = true, headers = null } = {}) {
   const { fetchImpl, timeoutMs } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const doFetch = fetchImpl || globalThis.fetch.bind(globalThis);
     const response = await doFetch(url, {
-      headers: { 'user-agent': DEFAULT_UA },
+      headers: mergeHeaders(headers),
       redirect: 'follow',
       signal: controller.signal,
     });
@@ -100,14 +134,14 @@ async function probeOnce(url, options, { expectManifest = true } = {}) {
   }
 }
 
-async function probeOne(url, options) {
+async function probeOne(entry, options, headers) {
   const { retries = 1, delayMs = 250 } = options;
-  let attempt = await probeOnce(url, options);
+  let attempt = await probeOnce(entry.url, options, { headers });
   let tries = 0;
   while (!attempt.ok && attempt.retryable && tries < retries) {
     tries += 1;
     await new Promise((resolve) => setTimeout(resolve, delayMs * tries));
-    attempt = await probeOnce(url, options);
+    attempt = await probeOnce(entry.url, options, { headers });
   }
   return { ...attempt, tries: tries + 1 };
 }
@@ -146,12 +180,15 @@ export async function probeEntries(entries, options = {}) {
       cursor += 1;
       if (index >= list.length) return;
       const entry = list[index];
-      const result = await probeOne(entry.url, probeOptions);
+      // One session per rung: computed here, reused for the entry's manifest,
+      // its retries and its first segment in a `depth: 2` run.
+      const headers = probeHeadersFor(entry);
+      const result = await probeOne(entry, probeOptions, headers);
 
       if (!result.ok) {
         dead.push({ name: entry.name, url: entry.url, reason: result.reason, status: result.status });
       } else if (depth === 2) {
-        const verdict = await followFirstSegment(result, entry, probeOptions);
+        const verdict = await followFirstSegment(result, entry, probeOptions, headers);
         if (verdict.status === 'dead') {
           dead.push({
             name: entry.name,
@@ -179,7 +216,7 @@ export async function probeEntries(entries, options = {}) {
   return { kept, dead, probed: list.length };
 }
 
-async function followFirstSegment(probeResult, entry, probeOptions) {
+async function followFirstSegment(probeResult, entry, probeOptions, headers) {
   const manifest = String(probeResult.manifest || probeResult.head || '');
   // A master playlist's payload is itself a playlist, so following it would
   // test the wrong thing.
@@ -200,7 +237,7 @@ async function followFirstSegment(probeResult, entry, probeOptions) {
   // A media segment is expected to be a 200 with *binary* data, not a
   // playlist. Probe reachability only — requiring #EXTM3U here marked every
   // valid .ts segment dead and dropped the whole channel at depth 2.
-  const segment = await probeOnce(resolved, probeOptions, { expectManifest: false });
+  const segment = await probeOnce(resolved, probeOptions, { expectManifest: false, headers });
   if (segment.ok) return { status: 'ok' };
   // NOTE: `verdict` carries `httpStatus`, not a second `status` key — a
   // duplicate `status` would silently overwrite the 'dead'/'ok'/'skipped'

@@ -14,6 +14,11 @@
 // The comma-stripping rule is lossless on real data: 0 of the 651 reference
 // entries carry a comma or quote in a display name.  Attribute values *do* need
 // commas (`tvg-id="TV8,5 HD.tr"` appears twice in source B), so those survive.
+//
+// `#EXTVLCOPT` lines are the one exception to the quote rule.  They are not
+// attributes: a curated entry carries a JSON header value (`X-LHD-Agent`), and
+// replacing its quotes would corrupt it.  Those lines go through
+// `sanitizeRawLine()` instead, which removes only what can forge a new line.
 
 import { createGzip } from 'node:zlib';
 import { Readable } from 'node:stream';
@@ -42,6 +47,18 @@ function escapeAttributeValue(value) {
  */
 function sanitizeStreamUrl(value) {
   return String(value == null ? '' : value).replace(/[\r\n\u0085\u2028\u2029]/g, '').trim();
+}
+
+/**
+ * A raw `#EXTVLCOPT` option body: CR/LF would forge a new line, so they are
+ * replaced with a space; quotes are KEPT, because a JSON header value needs
+ * them; the length is capped like every other field.
+ */
+export function sanitizeRawLine(value) {
+  return String(value == null ? '' : value)
+    .replace(/[\r\n\u0085\u2028\u2029]+/g, ' ')
+    .trim()
+    .slice(0, MAX_FIELD_LENGTH);
 }
 
 /** Display name: additionally loses commas, which would re-read as the separator. */
@@ -149,7 +166,7 @@ export function generateM3U(result, options = {}) {
     const prefix = attributes.length ? `#EXTINF:-1 ${attributes.join(' ')},` : '#EXTINF:-1,';
     lines.push(prefix + name);
     for (const option of entry.vlcOptions || []) {
-      const text = escapeAttributeValue(option);
+      const text = sanitizeRawLine(option);
       if (text) lines.push(`#EXTVLCOPT:${text}`);
     }
     lines.push(sanitizeStreamUrl(entry.url));

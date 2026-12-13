@@ -599,6 +599,40 @@ any other.
 `exclude` always beats `want`, and a pattern that matches nothing is reported
 so a typo cannot silently shorten the playlist.
 
+### Curated feeds and per-entry headers
+
+Six channels ship with a **curated feed** in
+[`src/m3u/curated.js`](src/m3u/curated.js): TRT 1, TV8, A Spor, ATV, 24 TV and
+Kanal D. Each feed is a list of **rungs** — the preferred stream first, its
+fallbacks after it. A rung is a synthetic playlist entry, so `want` / `exclude`
+select it like a fetched row, but it outranks every fetched copy of its channel:
+with `"style": "none"`, which the published config sets, all rungs of a channel
+share one `tvg-id`/`tvg-name`, land in one group and stay contiguous, best rung
+first. A rung publishes no icon of its own, so the channel's icon is taken from
+whichever copy has one and stamped on them all.
+
+Every curated entry carries two static request headers, emitted as
+`#EXTVLCOPT` lines in a fixed order:
+
+```
+#EXTVLCOPT:http-header=X-LHD-Agent: {"platform":"android","app":"stream.tv.online",…}
+#EXTVLCOPT:http-header=User-Agent: Mozilla/5.0%20(Linux;%20Android%2013;…)
+```
+
+The `X-LHD-Agent` value is compact JSON and arrives byte-identically, quotes
+intact: a `#EXTVLCOPT` line is not an attribute, so the writer only strips
+CR/LF and caps the length instead of escaping quotes.
+
+The playlist deliberately carries **no** `Host`, `Connection`,
+`Accept-Encoding`, `Accept`, `X-Token`, `Content-Type` or `X-Session-ID` line.
+The first four belong to the HTTP stack; the remaining three are API-only and
+the app adds them itself. A literal
+`X-Session-ID` would be shared by every viewer, so the liveness probe generates
+a fresh UUID v4 per rung and the playlist never contains one. The mode in use is
+**headers on the playlist entries**: an app that injects its own headers (or
+points entries at a relay) can drop the `#EXTVLCOPT` lines without changing the
+URLs.
+
 ### What the mode does to duplicates
 
 The same channel often appears in both sources, and the two spellings are not

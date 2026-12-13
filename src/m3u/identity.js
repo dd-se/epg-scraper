@@ -462,6 +462,15 @@ export function applyNamingStyle(groups, style = 'numbered', options = {}) {
       ? uniqueId(declaredId || channelIdFromName(base, idSuffix))
       : null;
 
+    // A channel's icon belongs to the channel, not to one feed.  A curated rung
+    // carries no `tvg-logo` of its own and outranks the copies that do, so
+    // without this the preferred entry of a curated channel would go out bare
+    // while its backups kept the icon.  The first non-empty logo in rank order
+    // wins, so a preferred feed that publishes an icon keeps its own.
+    const channelLogo = ranked
+      .map((e) => String((e && e.tvgLogo) || ''))
+      .find(Boolean) || '';
+
     copies.forEach((entry, index) => {
       let name;
       if (style === 'keep-first' || style === 'none' || index === 0) {
@@ -494,6 +503,7 @@ export function applyNamingStyle(groups, style = 'numbered', options = {}) {
           // `tvg-name` altogether, so it is stamped from the channel's base name
           // instead of being copied per feed.
           tvgName: base,
+          tvgLogo: entry.tvgLogo || channelLogo,
           baseName: base,
           copyIndex: index,
           identityKeys: group.keys || [],
@@ -514,6 +524,7 @@ export function applyNamingStyle(groups, style = 'numbered', options = {}) {
         ...entry,
         name: finalName,
         id: copyId,
+        tvgLogo: entry.tvgLogo || channelLogo,
         baseName: base,
         copyIndex: index,
         // `identityKeys`, NOT `group`: `entry.group` is the playlist's own
@@ -680,9 +691,12 @@ export function expandYedek(entries, options = {}) {
         ...entry,
         url,
         // A backup copy keeps the channel's identity but has no private
-        // attributes of its own (its `Yedek*` URLs were consumed here).
+        // attributes of its own (its `Yedek*` URLs were consumed here).  It also
+        // gets no headers: a fallback rung must carry its own, and inheriting
+        // the parent's would make the backup look like the preferred feed.
         attributes: {},
         vlcOptions: [],
+        headers: {},
         isBackup: true,
         backupOf: key,
       });

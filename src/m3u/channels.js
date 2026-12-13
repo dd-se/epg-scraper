@@ -71,6 +71,10 @@ export const CHANNEL_CATALOG = [
   // The source publishes `TV 8`; the Hürriyet guide spells it `TV8`, and the
   // space would also be illegal in a strict tvg-id.
   { pattern: 'TV 8', id: 'tv8.tr', name: 'TV8', group: 'Ulusal', note: 'general-interest; guide spells it TV8' },
+  // The curated feed (`curated.js`) is already spelled `TV8`, the guide's own
+  // form.  Patterns are anchored, so `TV 8` can never reach it — the same
+  // channel therefore needs one row per spelling, with one shared id.
+  { pattern: 'TV8', id: 'tv8.tr', name: 'TV8', group: 'Ulusal', note: 'curated-feed spelling; same channel as TV 8' },
   { pattern: 'Kanal 7', id: 'kanal7.tr', group: 'Ulusal', note: 'general-interest' },
   { pattern: 'Beyaz TV', id: 'beyaztv.tr', group: 'Ulusal', note: 'general-interest' },
   { pattern: 'Flash TV', id: 'flashtv.tr', group: 'Ulusal', note: 'general-interest' },

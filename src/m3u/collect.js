@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fetchText, createPoliteFetch, redactUrl } from '../http.js';
 import { parseM3U } from './parser.js';
+import { curatedEntries } from './curated.js';
 import { selectEntries, applyGroupOverrides, applyIdentityOverrides } from './selection.js';
 import {
   groupEntries,
@@ -58,6 +59,7 @@ export async function collectEntries(options = {}) {
     log = () => {},
     politenessDelayMs = 0,
     transportOptions = {},
+    curated = true,
     want = [],
     exclude = [],
     groupOverrides = [],
@@ -112,6 +114,19 @@ export async function collectEntries(options = {}) {
       entries: [], failures, sources: sourceReports, unmatchedPatterns: [], conflicts: [],
       stats: { parsed: 0, yedekFound: 0, collapsedDuplicates: 0, maxCopiesDropped: 0 },
     });
+  }
+
+  // Curated feeds are synthetic entries: no source is fetched for them, they
+  // outrank every fetched copy (their weight), and they are injected *before*
+  // selection so `want` / `exclude` treat a rung exactly like a fetched row.
+  // The all-sources-failed return above still wins: a run that could produce
+  // nothing from its sources is a failure, not a six-channel playlist.
+  let curatedRungs = 0;
+  if (curated) {
+    const injected = curatedEntries();
+    curatedRungs = injected.length;
+    all.push(...injected);
+    log(`curated: ${injected.length} rung(s) for ${new Set(injected.map((entry) => entry.tvgId)).size} channel(s)`);
   }
 
   const { kept, unmatchedPatterns } = selectEntries(all, { want, exclude });
@@ -171,6 +186,7 @@ export async function collectEntries(options = {}) {
     collapsedDuplicates,
     yedekFound,
     allowSharedIdentity: style === 'none',
+    curatedRungs,
     parsed: parsedTotal,
     groups: groups.length,
     selected: kept.length,
@@ -234,6 +250,12 @@ function finalizeEntry(entry, seenIds, { inferTvgId = true, allowSharedIdentity 
     groupTitle: canonicalGroupTitle(entry.group || ''),
     url: entry.url,
     vlcOptions: entry.vlcOptions || [],
+    // Structured request headers, kept beside the rendered `#EXTVLCOPT` lines so
+    // the liveness probe sends what the entry declares.  Only a curated entry
+    // has them: a fetched entry's `#EXTVLCOPT` lines (typically
+    // `http-user-agent=…`) are carried as `vlcOptions` alone, so the probe sends
+    // its default UA for those.
+    headers: entry.headers && typeof entry.headers === 'object' ? { ...entry.headers } : {},
     // Keep the source's full attribute map so the writer's explicit
     // `keepAttributes` extension point can emit custom keys. The writer only
     // emits keys it is told to keep, so private attributes stay private by
@@ -254,6 +276,7 @@ function buildResult(raw) {
     sources: raw.sources || [],
     stats: {
       parsed: raw.parsed || 0,
+      curatedRungs: raw.curatedRungs || 0,
       selected: raw.selected || 0,
       groups: raw.groups || 0,
       yedekFound: raw.yedekFound || 0,

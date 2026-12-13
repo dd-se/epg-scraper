@@ -79,3 +79,16 @@ A distinct channel that shares a base name with another (`ATV Alanya` vs `ATV`,
 `TRT 4K` vs `TRT 1`). Editions are never folded into their base channel and
 never pulled in by a base-channel request.
 _Avoid_: Variant, regional copy
+
+**Rung**:
+One stream URL of a curated feed, in preference order: rung 1 is the preferred
+feed, the rest are fallbacks. Every rung of a channel shares its `tvg-id` and
+`tvg-name`; a rung never points at another rung's URL.
+_Avoid_: Backup URL, variant
+
+**Entry Header**:
+A static request header a playlist entry carries (the app's gate header and its
+`User-Agent`) as an `#EXTVLCOPT` line, and which the liveness probe sends again.
+The per-playback `X-Session-ID` is *not* an entry header: it is generated per
+rung at probe time and never written to the playlist.
+_Avoid_: HTTP header, cookie

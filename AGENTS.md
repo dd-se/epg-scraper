@@ -229,10 +229,22 @@ Development tooling includes a static file server in
     - `writer.js` — `generateM3U()`/`writeM3U()`, mirroring `src/xmltv.js`.
       M3U has no escape syntax, so the writer *removes* a comma from a display
       name (it would re-read as the separator), a quote, and any CR/LF — while
-      preserving commas inside attribute values.
+      preserving commas inside attribute values.  `#EXTVLCOPT` bodies are the
+      exception: they go through `sanitizeRawLine()`, which keeps quotes (a
+      curated `X-LHD-Agent` JSON value needs them) and removes only CR/LF.
     - `collect.js` — `collectEntries()`, `buildM3uReport()`.
     - `liveness.js` — `probeEntries()` (opt-in, manifest-only by default).
     - `config.js` — `loadM3uConfig()`, strict validation + `${ENV_VAR}`.
+    - `curated.js` — the six authored feeds (`CURATED_FEEDS`) with their rungs
+      in preference order and their static headers (`X-LHD-Agent`,
+      `User-Agent`). `curatedEntries()` renders them as synthetic entries
+      (`sourceId: 'curated'`, weight `CURATED_WEIGHT`); `collectEntries()`
+      injects them **before** selection, so `want`/`exclude` treat a rung like
+      a fetched row, while the all-sources-failed return still wins.  Every
+      rung of a channel carries its `tvg-id`/`tvg-name`, and a `Yedek*` backup
+      inherits neither (`expandYedek()` blanks its `vlcOptions` and `headers`).
+      `X-Session-ID` is never written: the probe generates a fresh UUID v4 per
+      rung.
     - `channels.js` — the curated, data-driven `CHANNEL_CATALOG` that decides
       which channels a run selects, and optionally declares each one's
       `group-title` (Turkish labels that outrank the sources' own), permanent

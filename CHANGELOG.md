@@ -10,6 +10,22 @@ package is private and never published; releases are version bumps plus tags.
 Channel ids change in every guide in this release, so a consumer keyed on an old
 id needs updating. Swedish (`tvnu`) ids are unchanged.
 
+### Added
+
+- **Curated feeds in the `--m3u` playlist.** Six channels — TRT 1, TV8, A Spor,
+  ATV, 24 TV and Kanal D — now ship an authored feed list
+  (`src/m3u/curated.js`) with ordered fallback rungs. A rung is a synthetic
+  entry (`sourceId: "curated"`) injected before selection, so it outranks every
+  fetched copy of its channel; all rungs of a channel keep one `tvg-id` and stay
+  contiguous, best rung first. A `Yedek*` backup never inherits its parent's
+  headers.
+- **Per-entry request headers on those entries.** Two `#EXTVLCOPT` lines
+  (`http-header=X-LHD-Agent: …` then `http-header=User-Agent: …`). The
+  `X-LHD-Agent` JSON is emitted byte-identically: `#EXTVLCOPT` bodies now go
+  through `sanitizeRawLine()`, which keeps quotes and removes only CR/LF. The
+  liveness probe sends the entry's headers, with a fresh `X-Session-ID` UUID per
+  rung that is never written to the playlist.
+
 ### Changed
 
 - **BREAKING — Turkish channel ids are now this project's own format.** Uppercase
