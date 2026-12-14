@@ -34,6 +34,8 @@ id needs updating. Swedish (`tvnu`) ids are unchanged.
 
 ### Changed
 
+- **Daily EPG publishing.** The scheduled provider scrape now also runs on
+  Sundays, refreshing the rolling `latest` release every day at 00:30 UTC.
 - **BREAKING — Turkish channel ids are now this project's own format.** Uppercase
   ASCII, every Turkish diacritic folded to its Latin letter, no separators:
   `TRT.ÇOCUK.tr` → `TRTCOCUK.tr`, `beIN.SPORTS.1.tr` → `BEINSPORTS1.tr`,

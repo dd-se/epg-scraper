@@ -1,4 +1,4 @@
-# EPG scrape (Monday–Saturday) — scrapes every provider on a schedule and
+# EPG scrape (daily) — scrapes every provider on a schedule and
 # publishes the resulting XMLTV guides to a rolling "latest" GitHub Release, so
 # IPTV apps can fetch them from a stable URL:
 #
@@ -47,11 +47,9 @@ name: epg-scraper
 
 on:
   schedule:
-    # 00:30 UTC = 03:30 TRT, Monday–Saturday — after midnight when the source
-    # sites roll over to the new day's schedules.  Sunday is skipped
-    # (`1-6` instead of `*`), so the release keeps Saturday's guides over the
-    # weekend and is refreshed by Monday's run.
-    - cron: '30 0 * * 1-6'
+    # 00:30 UTC = 03:30 TRT, every day — after midnight when the source sites
+    # roll over to the new day's schedules.
+    - cron: '30 0 * * *'
   workflow_dispatch:
 
 permissions:

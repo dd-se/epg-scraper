@@ -1243,10 +1243,9 @@ D-Smart Go's public Erstream EPG API; `tivibu` adds Tivibu Spor and Tivibu Spor 
 ## Scheduled scrapes (GitHub Actions)
 
 `.github/workflows/epg-scraper.yml` builds its matrix and sports-merge inputs
-from `src/provider-catalog.js`, then runs the configured providers Monday
-through Saturday at 00:30 UTC (03:30 TRT) and publishes XMLTV guides as assets
-on a rolling `latest` GitHub Release (Sunday is skipped, so Saturday's guides
-stay live until Monday's run). `sporekraniapi` supersedes the rolling SSR Spor
+from `src/provider-catalog.js`, then runs the configured providers every day
+at 00:30 UTC (03:30 TRT) and publishes XMLTV guides as assets on a rolling
+`latest` GitHub Release. `sporekraniapi` supersedes the rolling SSR Spor
 Ekranı adapter because its day-scoped responses bound the final event at
 midnight, and `beinsports` stays in the matrix for beIN Sports 1–4's live match
 times while DigiturkBurada contributes only the feeds it does not serve.
