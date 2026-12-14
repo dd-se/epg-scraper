@@ -80,29 +80,26 @@ export const CHANNEL_ID_MAP = Object.fromEntries(
 );
 
 // High-resolution broadcaster logos, keyed by XMLTV id.  Spor Ekranı's own
-// channel artwork (`img.sporekrani.com/channels/…`) is small and inconsistent,
-// so both adapters prefer these assets: tabii's 1500×1500 CDN logos for tabii
-// Spor 1-8, S Sport Plus's 1024×1024 mark, and İdman TV's 1466×585 brand
-// asset.  The URLs are third-party and can disappear without notice, so
-// scrape() probes each one through the polite transport and keeps the source
-// icon on a dead asset — a missing logo never fails a guide.
+// channel artwork (`img.sporekrani.com/channels/…`) is small and inconsistent
+// (the tabii feeds answer 109×19), so both adapters prefer these assets:
+// tabii's logos for tabii Spor 1-8, S Sport Plus's 1024×1024 mark, and İdman
+// TV's 1466×585 brand asset.  Tabii only publishes 1500×1500 PNGs (~1.15 MB
+// each: its own channel pages reference them and the image CDN 404s every
+// other size), so the tabii files here are 384×384 PNGs (~60 KB) derived from
+// those official assets and re-hosted on pomf2.lain.la (source image ids
+// 43216, 43211-43215, 51611, 60593).  This host is third-party and can
+// disappear without notice, like the broadcaster ones, so scrape() probes
+// each URL through the polite transport and keeps the source icon on a dead
+// asset — a missing logo never fails a guide.
 export const CHANNEL_ICON_OVERRIDES = {
-  'TABIISPOR1.tr':
-    'https://cms-tabii-public-image.tabii.com/int/43216_0-0-1500-1500.png',
-  'TABIISPOR2.tr':
-    'https://cms-tabii-public-image.tabii.com/int/43211_0-0-1500-1500.png',
-  'TABIISPOR3.tr':
-    'https://cms-tabii-public-image.tabii.com/int/43212_0-0-1500-1500.png',
-  'TABIISPOR4.tr':
-    'https://cms-tabii-public-image.tabii.com/int/43213_0-0-1500-1500.png',
-  'TABIISPOR5.tr':
-    'https://cms-tabii-public-image.tabii.com/int/43214_0-0-1500-1500.png',
-  'TABIISPOR6.tr':
-    'https://cms-tabii-public-image.tabii.com/int/43215_0-0-1500-1500.png',
-  'TABIISPOR7.tr':
-    'https://cms-tabii-public-image.tabii.com/int/51611_0-0-1500-1500.png',
-  'TABIISPOR8.tr':
-    'https://cms-tabii-public-image.tabii.com/int/60593_0-0-1500-1500.png',
+  'TABIISPOR1.tr': 'https://pomf2.lain.la/f/h3v7pjs1.png',
+  'TABIISPOR2.tr': 'https://pomf2.lain.la/f/yrx0pvd6.png',
+  'TABIISPOR3.tr': 'https://pomf2.lain.la/f/088i9x7q.png',
+  'TABIISPOR4.tr': 'https://pomf2.lain.la/f/7n0ynp7t.png',
+  'TABIISPOR5.tr': 'https://pomf2.lain.la/f/2tyekwfe.png',
+  'TABIISPOR6.tr': 'https://pomf2.lain.la/f/wet7eua8.png',
+  'TABIISPOR7.tr': 'https://pomf2.lain.la/f/ck80edst.png',
+  'TABIISPOR8.tr': 'https://pomf2.lain.la/f/l0jdtqwn.png',
   'SSPORTPLUS.tr':
     'https://static.ssportplus.com/wp-content/uploads/2025/11/S_Sport_Plus_Logo.png',
   'IDMANTV.tr':

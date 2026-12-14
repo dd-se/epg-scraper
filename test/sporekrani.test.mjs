@@ -303,7 +303,7 @@ describe('sporekrani scrape (stubbed fetch)', () => {
     }
     // The live tabii Spor 1 logo replaces the small Spor Ekranı artwork.
     expect(result.channels.find((c) => c.id === 'TABIISPOR1.tr').icon).toBe(
-      'https://cms-tabii-public-image.tabii.com/int/43216_0-0-1500-1500.png'
+      'https://pomf2.lain.la/f/h3v7pjs1.png'
     );
   });
 

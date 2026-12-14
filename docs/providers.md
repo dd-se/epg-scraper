@@ -123,7 +123,9 @@ a channel display name at `finishResult()`) — lives in
   payload alone leaves them logoless. The directory omits tabii spor 8 (no
   channel record at all). Both sources rank below the high-resolution
   broadcaster logos in `CHANNEL_ICON_OVERRIDES` (`sporekrani.js`): tabii
-  Spor 1-8 use tabii's 1500×1500 CDN assets, S Sport Plus its 1024×1024 mark
+  Spor 1-8 use 384×384 PNGs (~60 KB) derived from tabii's 1500×1500 official
+  logos (the only size tabii publishes; its own channel pages reference them)
+  and re-hosted on `pomf2.lain.la`, S Sport Plus its 1024×1024 mark
   and İdman TV its 1466×585 brand asset. Each URL is probed once per run
   through the polite transport; a dead asset, a non-image answer or a body
   under 200 bytes keeps the Spor Ekranı artwork. A failed
