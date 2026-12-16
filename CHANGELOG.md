@@ -34,6 +34,21 @@ id needs updating. Swedish (`tvnu`) ids are unchanged.
 
 ### Changed
 
+- **M3U liveness rejects dead test-pattern streams.** The probe now parses a
+  master playlist's ladder and drops an entry whose video variants are all
+  static placeholders — under 0.2 bit/pixel/s, which catches the 24 TV feed
+  (1280x720 at 4 fps, 70 kbps) at depth 1. Frame rate alone is not used: ATV
+  streams real live content at 4 fps with a normal bitrate. At `depth: 2` it
+  follows a master to its best variant and the media playlist to its newest
+  segment, rejects empty bodies, HTML/JSON error pages, images and nested
+  playlists (`not-media`/`empty-segment`), rejects a playlist with no segments
+  (`no-segments`), and reads a segment's H.264 SPS/bitrate so an
+  ultra-low-bitrate test card fails as `test-pattern` without master metadata.
+  A newest-segment `404` falls back to up to two older segments, a failed
+  master variant falls back to the next live variant, and the probe retries
+  `404` like a transient failure (the shared CDN can briefly 404 a
+  just-published manifest or segment). The committed `m3u.config.json` runs
+  depth 2 with `retries: 3`.
 - **Daily EPG publishing.** The scheduled provider scrape now also runs on
   Sundays, refreshing the rolling `latest` release every day at 00:30 UTC.
 - **BREAKING — Turkish channel ids are now this project's own format.** Uppercase

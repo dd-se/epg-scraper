@@ -175,7 +175,7 @@ M3U playlist mode (no EPG, no XMLTV):
                         home, not CI: a 403 is usually region-locked rather than
                         dead, and every drop is listed in the report
   --m3u-live-keep       probe but KEEP failures, reporting them instead
-  --m3u-live-depth N    1 (default) = manifest only, 2 = also the first segment
+  --m3u-live-depth N    1 (default) = manifest + ladder check, 2 = also the newest segment
   --m3u-live-timeout-ms N   per-probe timeout (default 6000)
   --m3u-live-concurrency N  parallel probes (default 4, max 8)
   --m3u-live-retry N    retries for a retryable probe failure (default 1)

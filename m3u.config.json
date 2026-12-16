@@ -18,6 +18,6 @@
   ],
   "style": "none",
   "unifyGroups": true,
-  "live": { "enabled": true, "retries": 3 },
+  "live": { "enabled": true, "retries": 3, "depth": 2 },
   "output": { "path": "playlist.m3u", "gzip": false }
 }

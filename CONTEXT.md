@@ -99,3 +99,11 @@ scheme/host/path, the original query, then the entry headers as `__h_<name>`
 query values, each percent-encoded exactly once. It is written only to
 `playlist.m3u`; `playlist_v2.m3u` keeps the upstream URL and its `#EXTVLCOPT`
 headers. _Avoid_: Proxy URL, rewritten URL, gateway link
+
+**Test-Pattern Stream**:
+A live-looking HLS stream whose video is a still test card (colour bars) or
+slideshow — the 24 TV placeholder is 1280x720 at 4 fps and 70 kbps. Its
+manifest ladder or its segment's H.264 SPS/bitrate marks it `test-pattern`, so
+the liveness probe drops it like any other dead entry. Low frame rate alone is
+not enough: ATV streams real content at 4 fps with a normal bitrate.
+_Avoid_: Blank screen, placeholder image

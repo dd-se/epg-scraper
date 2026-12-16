@@ -233,7 +233,19 @@ Development tooling includes a static file server in
       exception: they go through `sanitizeRawLine()`, which keeps quotes (a
       curated `X-LHD-Agent` JSON value needs them) and removes only CR/LF.
     - `collect.js` — `collectEntries()`, `buildM3uReport()`.
-    - `liveness.js` — `probeEntries()` (opt-in, manifest-only by default).
+    - `liveness.js` — `probeEntries()` (opt-in, manifest + master-ladder by
+      default): rejects `not-a-manifest`, `no-segments`, `not-media` (HTML,
+      image, nested playlist) and `test-pattern` streams — a master ladder
+      whose video variants all declare under 0.2 bit/pixel/s (the 24 TV
+      placeholder is 4 fps at 70 kbps), or at depth 2 a segment whose H.264
+      SPS/bitrate shows the same still. Frame rate alone is not used: real ATV
+      content can run at 4 fps with a normal bitrate. Depth 2 follows a master
+      to its best live variant (falling back to the next live variant on
+      failure) and fetches the newest segment; a newest-segment 404 falls back
+      to up to two older segments. The probe retries `404` like a transient
+      failure because the shared CDN can briefly 404 a just-published manifest
+      or segment; `403` and `410` stay deterministic. The committed
+      `m3u.config.json` runs depth 2.
     - `config.js` — `loadM3uConfig()`, strict validation + `${ENV_VAR}`.
     - `curated.js` — the six authored feeds (`CURATED_FEEDS`) with their rungs
       in preference order and their static headers (`X-LHD-Agent`,

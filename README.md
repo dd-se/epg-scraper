@@ -492,7 +492,7 @@ nothing. The committed [`m3u.config.json`](m3u.config.json) is the file the
 | --- | --- | --- | --- |
 | `enabled` | boolean · `false` | Probe and drop dead streams. | `--m3u-live` |
 | `keepFailed` | boolean · `false` | Probe but keep failures (report only). | `--m3u-live-keep` |
-| `depth` | integer 1–2 · `1` | `1` = manifest only; `2` also fetches the first segment. | `--m3u-live-depth` |
+| `depth` | integer 1–2 · `1` | `1` = manifest + master-ladder check; `2` also follows a master to its variant and fetches the newest segment. | `--m3u-live-depth` |
 | `timeoutMs` | integer 100–120000 · `6000` | Per-probe timeout. | `--m3u-live-timeout-ms` |
 | `concurrency` | integer 1–8 · `4` | Parallel probes. | `--m3u-live-concurrency` |
 | `retries` | integer 0–5 · `1` | Retries for a retryable probe failure. | `--m3u-live-retry` |
@@ -697,18 +697,37 @@ copies by default; `--m3u-no-yedek` turns that off, and `--m3u-max-copies N`
 "live": { "enabled": true, "retries": 3 }
 ```
 
-With `live.enabled`, each stream is fetched once (manifest only, `depth: 1`) and
-kept only if the response is 2xx **and** the body starts with `#EXTM3U` — so a
-`200` serving an HTML block page counts as dead. A **retryable** failure (a
-timeout, connection reset, `429` or `5xx`) is retried up to `live.retries` times
-with linear backoff (`retryDelayMs × attempt`; the workflow sets
-`--retry-delay-ms 1000`, so 1s/2s/3s). Deterministic failures (`403`, `404`,
-`410`, TLS/DNS) are never retried. Dead entries are dropped and listed in the
-report's `deadEntries`; set `live.keepFailed` (or `--m3u-live-keep`) to report
-them without dropping.
+With `live.enabled`, each stream is fetched once (`depth: 1`) and kept only if
+the response is 2xx **and** the body starts with `#EXTM3U` — so a `200` serving
+an HTML block page counts as dead. A master playlist is also parsed: if every
+video variant is a static placeholder — a bitrate under 0.2 bit/pixel/s — the
+entry is dropped as `test-pattern`. This catches the 24 TV placeholder
+(1280x720 at 4 fps, 70 kbps) without a second request. Frame rate alone is not
+used: ATV has real live content at 4 fps with a normal bitrate.
 
-The committed `m3u.config.json` enables this (`retries: 3`), so the
-`m3u-scraper` workflow ships only streams that answered. Caveat: probing runs
+A **retryable** failure (a timeout, connection reset, `404`, `408`, `429` or
+`5xx`) is retried up to `live.retries` times with linear backoff (`retryDelayMs
+× attempt`; the workflow sets `--retry-delay-ms 1000`, so 1s/2s/3s). `404` is
+retried because the shared CDN can briefly answer 404 for a just-published
+manifest or segment and then 200 again seconds later. Deterministic failures
+(`403`, `410`, TLS/DNS) are never retried. Dead entries are dropped and listed
+in the report's `deadEntries`; set `live.keepFailed` (or `--m3u-live-keep`) to
+report them without dropping.
+
+With `depth: 2`, a master playlist is followed to its best live variant, with
+a fallback to the next live variant if one fails, and a media playlist to its
+**newest** segment (the first is closest to expiry). The segment must be real
+media: an empty body, HTML/JSON error page, image or nested playlist fails as
+`not-media`/`empty-segment`; an MPEG-TS segment's H.264 SPS and bitrate are read
+so an ultra-low-bitrate test card fails as `test-pattern` too. A media playlist
+with no segments fails as `no-segments`. A newest-segment `404` falls back to up
+to two older segments, because one CDN edge can briefly 404 a just-published
+segment while the previous ones are still cached. This catches dead feeds that
+still answer 200, at the cost of two extra requests per entry.
+
+The committed `m3u.config.json` enables this (`depth: 2`, `retries: 3`), so the
+`m3u-scraper` workflow ships only streams that answered and passed the segment
+check. Caveat: probing runs
 from wherever the tool executes, and a `403` is usually a region-locked or
 CDN-blocked link rather than a dead one — a datacenter runner will therefore
 over-drop. If the playlist suddenly shrinks, run `--m3u-live-keep` (or a local

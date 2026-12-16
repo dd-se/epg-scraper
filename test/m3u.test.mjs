@@ -28,7 +28,17 @@ import { globToMatcher, selectionForms, selectEntries, applyGroupOverrides, appl
 import { generateM3U, writeM3U, validateM3uResult, sanitizeRawLine } from '../src/m3u/writer.js';
 import { collectEntries, buildM3uReport } from '../src/m3u/collect.js';
 import { loadM3uConfig, ConfigError, expandEnvVars } from '../src/m3u/config.js';
-import { probeEntries, probeHeadersFor, classifyProbeFailure } from '../src/m3u/liveness.js';
+import {
+  probeEntries,
+  probeHeadersFor,
+  classifyProbeFailure,
+  parseMasterVariants,
+  judgeMasterPlaylist,
+  parseMediaPlaylist,
+  parseH264Sps,
+  staticStreamVerdict,
+  inspectTransportStream,
+} from '../src/m3u/liveness.js';
 import { CURATED_FEEDS, CURATED_HEADERS, CURATED_UA_FALLBACK, curatedEntries, routerUrlFor, ROUTER_BASE } from '../src/m3u/curated.js';
 import { CHANNEL_CATALOG, catalogGroupOverrides, catalogIdentityOverrides, catalogWantPatterns, EPG_NAME_CONTRACT, CATALOG_EPG_GAPS } from '../src/m3u/channels.js';
 import { runCli } from '../src/cli.js';
@@ -1423,7 +1433,7 @@ describe('config loading', () => {
     expect(plan.sources).toHaveLength(1);
     expect(plan.style).toBe('backup');
     expect(plan.useYedek).toBe(true);
-    expect(plan.live.depth).toBe(1); // fast check: manifest only
+    expect(plan.live.depth).toBe(1); // fast check: manifest + master ladder
     expect(plan.output.path).toBe('playlist.m3u');
     expect(plan.output.gzip).toBe(false);
     expect(plan.want).toEqual(catalogWantPatterns(CHANNEL_CATALOG));
@@ -1509,6 +1519,14 @@ describe('config loading', () => {
   it('throws ConfigError so the CLI can distinguish it', () => {
     expect(() => loadM3uConfig(writeConfig({ sources: [] }), { cwd: dir, env: {} })).toThrow(ConfigError);
   });
+
+  it('the committed config enables live probing at depth 2 with retries', () => {
+    const plan = loadM3uConfig(path.join(HERE, '..', 'm3u.config.json'), { cwd: path.join(HERE, '..'), env: {} });
+    expect(plan.live.enabled).toBe(true);
+    expect(plan.live.depth).toBe(2);
+    expect(plan.live.retries).toBe(3);
+    expect(plan.live.keepFailed).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1519,6 +1537,87 @@ describe('liveness probing (opt-in, fast check)', () => {
   const status = (code) => async () => ({ ok: false, status: code, text: async () => '' });
   const thrower = (err) => async () => { throw err; };
   const entryAt = (url) => ({ name: 'A', url });
+
+  // Minimal 188-byte-aligned MPEG-TS head: PAT, PMT and one H.264 PES carrying
+  // an SPS.  Enough to exercise the probe's PAT/PMT and SPS reader offline.
+  const buildSps = ({ width, height, fps }) => {
+    const bits = [];
+    const push = (value, count) => { for (let i = count - 1; i >= 0; i -= 1) bits.push((value >> i) & 1); };
+    const ue = (value) => {
+      const code = value + 1;
+      const len = 32 - Math.clz32(code);
+      for (let i = 0; i < len - 1; i += 1) bits.push(0);
+      push(code, len);
+    };
+    push(66, 8); push(0, 8); push(30, 8); // baseline profile, level 3.0
+    ue(0); // sps id
+    ue(0); // log2_max_frame_num_minus4
+    ue(0); // poc type
+    ue(0); // log2_max_pic_order_cnt_lsb_minus4
+    ue(1); // max_num_ref_frames
+    push(0, 1); // gaps_in_frame_num_value_allowed_flag
+    ue(Math.round(width / 16) - 1);
+    ue(Math.round(height / 16) - 1);
+    push(1, 1); // frame_mbs_only_flag
+    push(1, 1); // direct_8x8_inference_flag
+    push(0, 1); // frame_cropping_flag
+    push(1, 1); // vui_parameters_present_flag
+    push(0, 1); // aspect_ratio_info_present_flag
+    push(0, 1); // overscan_info_present_flag
+    push(0, 1); // video_signal_type_present_flag
+    push(0, 1); // chroma_loc_info_present_flag
+    push(1, 1); // timing_info_present_flag
+    push(1000, 32); // num_units_in_tick
+    push(Math.round(fps * 2000), 32); // time_scale = fps * 2 * 1000
+    push(1, 1); // fixed_frame_rate_flag
+    const bytes = [];
+    for (let i = 0; i < bits.length; i += 8) {
+      let byte = 0;
+      for (let j = 0; j < 8; j += 1) byte = (byte << 1) | (bits[i + j] || 0);
+      bytes.push(byte);
+    }
+    return Buffer.from(bytes);
+  };
+  const tsPacket = (pid, payload, { pusi = false } = {}) => {
+    const packet = Buffer.alloc(188, 0xff);
+    packet[0] = 0x47;
+    packet[1] = (pusi ? 0x40 : 0) | ((pid >> 8) & 0x1f);
+    packet[2] = pid & 0xff;
+    packet[3] = 0x10; // payload only
+    Buffer.from(payload).copy(packet, 4);
+    return packet;
+  };
+  const buildTsSegment = ({ width = 1280, height = 720, fps = 25 } = {}) => {
+    const pat = Buffer.from([
+      0x00, 0x00, 0xb0, 0x0d,
+      0x00, 0x01, 0xc1, 0x00, 0x00,
+      0x00, 0x01, 0xe1, 0x00,
+      0, 0, 0, 0,
+    ]);
+    const pmt = Buffer.from([
+      0x00, 0x02, 0xb0, 0x12,
+      0x00, 0x01, 0xc1, 0x00, 0x00,
+      0xe1, 0x00, 0xf0, 0x00,
+      0x1b, 0xe1, 0x00, 0xf0, 0x00,
+      0, 0, 0, 0,
+    ]);
+    const pes = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x01, 0xe0, 0x00, 0x00, 0x80, 0x80, 0x00]),
+      Buffer.from([0x00, 0x00, 0x01, 0x67]),
+      buildSps({ width, height, fps }),
+    ]);
+    return Buffer.concat([
+      tsPacket(0, pat, { pusi: true }),
+      tsPacket(0x100, pmt, { pusi: true }),
+      tsPacket(0x100, pes, { pusi: true }),
+    ]);
+  };
+  const segmentResponse = (bytes) => ({
+    ok: true,
+    status: 200,
+    headers: { get: (name) => (String(name).toLowerCase() === 'content-length' ? String(bytes.length) : null) },
+    arrayBuffer: async () => bytes,
+  });
 
   it('passes only on 2xx WITH #EXTM3U in the first bytes', async () => {
     const { kept, dead } = await probeEntries([entryAt('http://a/1')], { fetchImpl: ok() });
@@ -1548,14 +1647,33 @@ describe('liveness probing (opt-in, fast check)', () => {
     expect(dead[0].reason).toBe('not-a-manifest');
   });
 
-  it('maps 403 / 404 to deterministic reasons without retrying', async () => {
+  it('never retries 403 or 410, but retries 404 up to the budget', async () => {
     let calls = 0;
     const counting = (code) => async () => { calls += 1; return { ok: false, status: code, text: async () => '' }; };
-    const forbidden = await probeEntries([entryAt('http://a/1')], { fetchImpl: counting(403), retries: 3 });
+    const forbidden = await probeEntries([entryAt('http://a/1')], { fetchImpl: counting(403), retries: 3, retryDelayMs: 1 });
     expect(forbidden.dead[0].reason).toBe('forbidden');
-    const missing = await probeEntries([entryAt('http://a/1')], { fetchImpl: counting(404), retries: 3 });
+    expect(calls).toBe(1);
+    const gone = await probeEntries([entryAt('http://a/1')], { fetchImpl: counting(410), retries: 3, retryDelayMs: 1 });
+    expect(gone.dead[0].reason).toBe('http-410');
+    expect(calls).toBe(2);
+    const missing = await probeEntries([entryAt('http://a/1')], { fetchImpl: counting(404), retries: 3, retryDelayMs: 1 });
     expect(missing.dead[0].reason).toBe('http-404');
-    expect(calls).toBe(2); // one attempt each, never retried
+    expect(calls).toBe(6); // 1 attempt + 3 retries
+  });
+
+  it('recovers when a manifest briefly answers 404 then 200', async () => {
+    let calls = 0;
+    const flapping = async () => {
+      calls += 1;
+      if (calls < 3) return { ok: false, status: 404, text: async () => '' };
+      return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:-1,A\nhttp://s/1.ts' };
+    };
+    const { kept, dead } = await probeEntries([entryAt('http://a/1')], {
+      fetchImpl: flapping, retries: 3, retryDelayMs: 1,
+    });
+    expect(kept).toHaveLength(1);
+    expect(dead).toHaveLength(0);
+    expect(calls).toBe(3);
   });
 
   it('classifies connection and TLS errors as deterministic', () => {
@@ -1607,11 +1725,166 @@ describe('liveness probing (opt-in, fast check)', () => {
     expect(dead.map((e) => e.name)).toEqual(['C1', 'C4']);
   });
 
-  it('a master playlist is depth-skipped, never a false failure', async () => {
-    const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://a/720.m3u8\n';
-    const { kept, dead } = await probeEntries([entryAt('http://a/master.m3u')], {
-      fetchImpl: ok(master), depth: 2,
-    });
+  it('rejects the 24 TV 4 fps / 70 kbps master as a test pattern at depth 1', async () => {
+    const master = '#EXTM3U\n#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=60000,BANDWIDTH=70000,RESOLUTION=1280x720,FRAME-RATE=4.000,CODECS="avc1.64001f,mp4a.40.2",CLOSED-CAPTIONS=NONE\ntracks-v1a1/mono.ts.m3u8?filter.tracks=a1v1v2v3v4\n';
+    const { kept, dead } = await probeEntries(
+      [entryAt('https://uae.iptv2022.com/sh/TV24/index.m3u8?filter.tracks=a1v1v2v3v4')],
+      { fetchImpl: ok(master) }
+    );
+    expect(kept).toHaveLength(0);
+    expect(dead).toHaveLength(1);
+    expect(dead[0].reason).toBe('test-pattern');
+  });
+
+  it('keeps a normal 25 fps master playlist at depth 1', async () => {
+    const master = '#EXTM3U\n#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=1730000,BANDWIDTH=2150000,RESOLUTION=1280x720,FRAME-RATE=25.000,CODECS="avc1.4d401f,mp4a.40.2",CLOSED-CAPTIONS=NONE\ntracks-v4a1/mono.ts.m3u8\n';
+    const { kept, dead } = await probeEntries([entryAt('http://a/master.m3u8')], { fetchImpl: ok(master) });
+    expect(kept).toHaveLength(1);
+    expect(dead).toHaveLength(0);
+  });
+
+  it('parses the master ladder and classifies static variants', () => {
+    const master = [
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1920x1080,FRAME-RATE=25.000,CODECS="avc1.640029,mp4a.40.2"',
+      'high.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=70000,RESOLUTION=1280x720,FRAME-RATE=4.000,CODECS="avc1.64001f,mp4a.40.2"',
+      'low.m3u8',
+    ].join('\n');
+    const variants = parseMasterVariants(master);
+    expect(variants).toHaveLength(2);
+    expect(variants[0]).toMatchObject({ uri: 'high.m3u8', width: 1920, height: 1080, frameRate: 25, bandwidth: 2500000 });
+    expect(judgeMasterPlaylist(master).reason).toBeNull();
+    expect(judgeMasterPlaylist(master).selected.uri).toBe('high.m3u8');
+    expect(staticStreamVerdict({ frameRate: 4, width: 1280, height: 720, bandwidth: 70000 })).toBe('test-pattern');
+    expect(staticStreamVerdict({ frameRate: 25, width: 1280, height: 720, bandwidth: 2150000 })).toBeNull();
+    // A real 4 fps channel (ATV) has a normal bitrate and must not be called a test card.
+    expect(staticStreamVerdict({ frameRate: 4, width: 1280, height: 720, bandwidth: 1600000 })).toBeNull();
+    expect(staticStreamVerdict({ frameRate: 4, width: 1920, height: 1080, bandwidth: 2500000 })).toBeNull();
+  });
+
+  it('depth 2 follows a master to its best variant and newest segment', async () => {
+    const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1920x1080,FRAME-RATE=25.000\nv/high.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=640x360,FRAME-RATE=25.000\nv/low.m3u8\n';
+    const media = '#EXTM3U\n#EXTINF:6.0,\nseg-old.ts\n#EXTINF:6.0,\nseg-new.ts\n';
+    expect(parseMediaPlaylist(media).map((s) => s.uri)).toEqual(['seg-old.ts', 'seg-new.ts']);
+    const seen = [];
+    const fetchImpl = async (url) => {
+      seen.push(String(url));
+      if (String(url).endsWith('master.m3u8')) return { ok: true, status: 200, text: async () => master };
+      if (String(url).endsWith('/v/high.m3u8')) return { ok: true, status: 200, text: async () => media };
+      if (String(url).endsWith('seg-new.ts')) return { ok: true, status: 200, text: async () => '\x47\x40 binary TS payload' };
+      return { ok: false, status: 404, text: async () => '' };
+    };
+    const { kept, dead } = await probeEntries([entryAt('http://a/master.m3u8')], { fetchImpl, depth: 2 });
+    expect(kept).toHaveLength(1);
+    expect(dead).toHaveLength(0);
+    expect(seen).toContain('http://a/v/high.m3u8');
+    expect(seen).toContain('http://a/v/seg-new.ts');
+    expect(seen).not.toContain('http://a/v/seg-old.ts');
+  });
+
+  it('at depth 2 a dead variant playlist is a failure', async () => {
+    const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2150000,RESOLUTION=1280x720,FRAME-RATE=25.000\nvariant.m3u8\n';
+    const fetchImpl = async (url) => String(url).endsWith('variant.m3u8')
+      ? { ok: false, status: 404, text: async () => '' }
+      : { ok: true, status: 200, text: async () => master };
+    const { kept, dead } = await probeEntries([entryAt('http://a/master.m3u8')], { fetchImpl, depth: 2 });
+    expect(kept).toHaveLength(0);
+    expect(dead[0].reason).toBe('http-404');
+  });
+
+  it('at depth 2 falls back to the next live master variant when the best variant fails', async () => {
+    const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1920x1080,FRAME-RATE=25.000\nv/high.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=1280x720,FRAME-RATE=25.000\nv/mid.m3u8\n';
+    const media = '#EXTM3U\n#EXTINF:6.0,\nseg.ts\n';
+    const seen = [];
+    const segment = buildTsSegment({ width: 1280, height: 720, fps: 25 });
+    const liveSegment = {
+      ok: true, status: 200,
+      headers: { get: (name) => (String(name).toLowerCase() === 'content-length' ? '500000' : null) },
+      arrayBuffer: async () => segment,
+    };
+    const fetchImpl = async (url) => {
+      const target = String(url);
+      seen.push(target);
+      if (target.endsWith('master.m3u8')) return { ok: true, status: 200, text: async () => master };
+      if (target.endsWith('/v/high.m3u8')) return { ok: false, status: 404, text: async () => '' };
+      if (target.endsWith('/v/mid.m3u8')) return { ok: true, status: 200, text: async () => media };
+      if (target.endsWith('/v/seg.ts')) return liveSegment;
+      return { ok: false, status: 404, text: async () => '' };
+    };
+    const { kept, dead } = await probeEntries([entryAt('http://a/master.m3u8')], { fetchImpl, depth: 2 });
+    expect(kept).toHaveLength(1);
+    expect(dead).toHaveLength(0);
+    expect(seen).toContain('http://a/v/high.m3u8');
+    expect(seen).toContain('http://a/v/mid.m3u8');
+  });
+
+  it('at depth 2 a media playlist with no segments is dead', async () => {
+    const empty = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n';
+    const { kept, dead } = await probeEntries([entryAt('http://a/empty.m3u8')], { fetchImpl: ok(empty), depth: 2 });
+    expect(kept).toHaveLength(0);
+    expect(dead[0].reason).toBe('no-segments');
+  });
+
+  it('rejects a segment that is an image or an HTML error page', async () => {
+    const media = '#EXTM3U\n#EXTINF:6.0,\nseg\n';
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const imageStub = async (url) => (String(url).endsWith('/seg')
+      ? { ok: true, status: 200, headers: { get: () => 'image/png' }, arrayBuffer: async () => png }
+      : { ok: true, status: 200, text: async () => media });
+    const image = await probeEntries([entryAt('http://a/list.m3u8')], { fetchImpl: imageStub, depth: 2 });
+    expect(image.kept).toHaveLength(0);
+    expect(image.dead[0].reason).toBe('not-media');
+
+    const htmlStub = async (url) => (String(url).endsWith('/seg')
+      ? { ok: true, status: 200, text: async () => '<html>error</html>' }
+      : { ok: true, status: 200, text: async () => media });
+    const html = await probeEntries([entryAt('http://a/list.m3u8')], { fetchImpl: htmlStub, depth: 2 });
+    expect(html.kept).toHaveLength(0);
+    expect(html.dead[0].reason).toBe('not-media');
+  });
+
+  it('parseH264Sps reads resolution and frame rate', () => {
+    expect(parseH264Sps(buildSps({ width: 1280, height: 720, fps: 25 }))).toEqual({ width: 1280, height: 720, fps: 25 });
+    expect(parseH264Sps(buildSps({ width: 1280, height: 720, fps: 4 }))).toEqual({ width: 1280, height: 720, fps: 4 });
+    expect(parseH264Sps(Buffer.from([0, 1, 2]))).toBeNull();
+  });
+
+  it('at depth 2 a low-bitrate test-card MPEG-TS segment fails as test-pattern', async () => {
+    const segment = buildTsSegment({ width: 1280, height: 720, fps: 4 });
+    expect(inspectTransportStream(segment)).toEqual({ width: 1280, height: 720, fps: 4 });
+    const media = '#EXTM3U\n#EXTINF:3.0,\nseg.ts\n';
+    const fetchImpl = async (url) => (String(url).endsWith('/seg.ts')
+      ? segmentResponse(segment)
+      : { ok: true, status: 200, text: async () => media });
+    const { kept, dead } = await probeEntries([entryAt('http://a/list.m3u8')], { fetchImpl, depth: 2 });
+    expect(kept).toHaveLength(0);
+    expect(dead[0].reason).toBe('test-pattern');
+  });
+
+  it('at depth 2 a real 4 fps high-bitrate MPEG-TS segment is kept', async () => {
+    const segment = buildTsSegment({ width: 1280, height: 720, fps: 4 });
+    expect(inspectTransportStream(segment)).toEqual({ width: 1280, height: 720, fps: 4 });
+    const media = '#EXTM3U\n#EXTINF:3.0,\nseg.ts\n';
+    const fetchImpl = async (url) => (String(url).endsWith('/seg.ts')
+      ? {
+        ok: true, status: 200,
+        headers: { get: (name) => (String(name).toLowerCase() === 'content-length' ? '500000' : null) },
+        arrayBuffer: async () => segment,
+      }
+      : { ok: true, status: 200, text: async () => media });
+    const { kept, dead } = await probeEntries([entryAt('http://a/list.m3u8')], { fetchImpl, depth: 2 });
+    expect(kept).toHaveLength(1);
+    expect(dead).toHaveLength(0);
+  });
+
+  it('at depth 2 a normal 25 fps MPEG-TS segment is kept', async () => {
+    const segment = buildTsSegment({ width: 1280, height: 720, fps: 25 });
+    const media = '#EXTM3U\n#EXTINF:0.001,\nseg.ts\n';
+    const fetchImpl = async (url) => (String(url).endsWith('/seg.ts')
+      ? segmentResponse(segment)
+      : { ok: true, status: 200, text: async () => media });
+    const { kept, dead } = await probeEntries([entryAt('http://a/list.m3u8')], { fetchImpl, depth: 2 });
     expect(kept).toHaveLength(1);
     expect(dead).toHaveLength(0);
   });
@@ -1628,6 +1901,101 @@ describe('liveness probing (opt-in, fast check)', () => {
     const { kept, dead } = await probeEntries([entryAt('http://a/media.m3u')], { fetchImpl: stub, depth: 2 });
     expect(kept).toHaveLength(0);
     expect(dead).toHaveLength(1);
+  });
+
+  it('at depth 2 a newest-segment 404 recovers on retry without touching older segments', async () => {
+    const media = '#EXTM3U\n#EXTINF:6.0,\nseg-old.ts\n#EXTINF:6.0,\nseg-new.ts\n';
+    const segment = buildTsSegment({ width: 1280, height: 720, fps: 25 });
+    const liveSegment = {
+      ok: true, status: 200,
+      headers: { get: (name) => (String(name).toLowerCase() === 'content-length' ? '500000' : null) },
+      arrayBuffer: async () => segment,
+    };
+    let newCalls = 0;
+    const seen = [];
+    const fetchImpl = async (url) => {
+      const target = String(url);
+      seen.push(target);
+      if (target.endsWith('/media.m3u')) return { ok: true, status: 200, text: async () => media };
+      if (target.endsWith('/seg-new.ts')) {
+        newCalls += 1;
+        return newCalls === 1 ? { ok: false, status: 404, text: async () => '' } : liveSegment;
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    };
+    const { kept, dead } = await probeEntries([entryAt('http://a/media.m3u')], {
+      fetchImpl, depth: 2, retries: 2, retryDelayMs: 1,
+    });
+    expect(kept).toHaveLength(1);
+    expect(dead).toHaveLength(0);
+    expect(seen).not.toContain('http://a/seg-old.ts');
+  });
+
+  it('at depth 2 a newest-segment 404 falls back to the second-newest segment', async () => {
+    const media = '#EXTM3U\n#EXTINF:6.0,\nseg-old.ts\n#EXTINF:6.0,\nseg-new.ts\n';
+    const seen = [];
+    const segment = buildTsSegment({ width: 1280, height: 720, fps: 25 });
+    const liveSegment = {
+      ok: true, status: 200,
+      headers: { get: (name) => (String(name).toLowerCase() === 'content-length' ? '500000' : null) },
+      arrayBuffer: async () => segment,
+    };
+    const fetchImpl = async (url) => {
+      const target = String(url);
+      seen.push(target);
+      if (target.endsWith('/media.m3u')) return { ok: true, status: 200, text: async () => media };
+      if (target.endsWith('/seg-new.ts')) return { ok: false, status: 404, text: async () => '' };
+      if (target.endsWith('/seg-old.ts')) return liveSegment;
+      return { ok: false, status: 404, text: async () => '' };
+    };
+    const { kept, dead } = await probeEntries([entryAt('http://a/media.m3u')], { fetchImpl, depth: 2 });
+    expect(kept).toHaveLength(1);
+    expect(dead).toHaveLength(0);
+    expect(seen).toContain('http://a/seg-new.ts');
+    expect(seen).toContain('http://a/seg-old.ts');
+  });
+
+  it('at depth 2 a newest-segment 404 still fails as test-pattern when the fallback segment is static', async () => {
+    const media = '#EXTM3U\n#EXTINF:6.0,\nseg-old.ts\n#EXTINF:6.0,\nseg-new.ts\n';
+    const segment = buildTsSegment({ width: 1280, height: 720, fps: 4 });
+    const fetchImpl = async (url) => {
+      const target = String(url);
+      if (target.endsWith('/media.m3u')) return { ok: true, status: 200, text: async () => media };
+      if (target.endsWith('/seg-new.ts')) return { ok: false, status: 404, text: async () => '' };
+      if (target.endsWith('/seg-old.ts')) return segmentResponse(segment);
+      return { ok: false, status: 404, text: async () => '' };
+    };
+    const { kept, dead } = await probeEntries([entryAt('http://a/media.m3u')], { fetchImpl, depth: 2 });
+    expect(kept).toHaveLength(0);
+    expect(dead[0].reason).toBe('test-pattern');
+  });
+
+  it('at depth 2 a 404 on both newest segments still fails, and 403 does not fall back', async () => {
+    const media = '#EXTM3U\n#EXTINF:6.0,\nseg-old.ts\n#EXTINF:6.0,\nseg-new.ts\n';
+    let oldCalls = 0;
+    const bothMissing = async (url) => {
+      const target = String(url);
+      if (target.endsWith('/media.m3u')) return { ok: true, status: 200, text: async () => media };
+      if (target.endsWith('/seg-old.ts')) oldCalls += 1;
+      return { ok: false, status: 404, text: async () => '' };
+    };
+    const missing = await probeEntries([entryAt('http://a/media.m3u')], { fetchImpl: bothMissing, depth: 2 });
+    expect(missing.kept).toHaveLength(0);
+    expect(missing.dead[0].reason).toBe('http-404');
+    expect(oldCalls).toBe(1);
+
+    let forbiddenOldCalls = 0;
+    const forbidden = async (url) => {
+      const target = String(url);
+      if (target.endsWith('/media.m3u')) return { ok: true, status: 200, text: async () => media };
+      if (target.endsWith('/seg-old.ts')) forbiddenOldCalls += 1;
+      if (target.endsWith('/seg-new.ts')) return { ok: false, status: 403, text: async () => '' };
+      return { ok: false, status: 404, text: async () => '' };
+    };
+    const blocked = await probeEntries([entryAt('http://a/media.m3u')], { fetchImpl: forbidden, depth: 2 });
+    expect(blocked.kept).toHaveLength(0);
+    expect(blocked.dead[0].reason).toBe('forbidden');
+    expect(forbiddenOldCalls).toBe(0);
   });
 
   it('handles an empty entry list without throwing', async () => {
@@ -1819,6 +2187,9 @@ describe('curated feeds — per-entry headers', () => {
     const seen = [];
     const fetchImpl = async (url, options) => {
       seen.push({ url: String(url), headers: options.headers });
+      if (String(url).endsWith('1.ts')) {
+        return { ok: true, status: 200, text: async () => '\x47\x40 binary TS payload' };
+      }
       return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:-1,A\nhttp://s/1.ts' };
     };
     const entries = curatedEntries().filter((e) => e.tvgId === 'atv.tr');

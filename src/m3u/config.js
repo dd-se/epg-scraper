@@ -216,9 +216,11 @@ export function loadM3uConfig(configPath, options = {}) {
     live: {
       enabled: optionalBoolean(live.enabled, false, 'live.enabled'),
       keepFailed: optionalBoolean(live.keepFailed, false, 'live.keepFailed'),
-      // Depth 1 (the manifest only) is the default: the requester asked for a
-      // fast check, and following the first segment roughly doubles the cost
-      // for a marginal gain.
+      // Depth 1 (manifest + master-ladder static check) is the library
+      // default: the requester asked for a fast check, and following a variant
+      // and its newest segment adds two requests per entry.  The committed
+      // m3u.config.json opts into depth 2 so the published playlist catches
+      // placeholder segments whose master metadata advertises a normal rate.
       depth: optionalInteger(live.depth, 1, 'live.depth', { min: 1, max: 2 }),
       timeoutMs: optionalInteger(live.timeoutMs, 6000, 'live.timeoutMs', { min: 100, max: 120000 }),
       concurrency: optionalInteger(live.concurrency, 4, 'live.concurrency', { min: 1, max: 8 }),
